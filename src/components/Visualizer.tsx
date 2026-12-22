@@ -82,6 +82,8 @@ export const Visualizer: React.FC<VisualizerProps> = ({
                 minZoom={0.05}
                 maxZoom={2}
                 nodesConnectable={false}
+                // The default (Space) also catches spaces typed in the editor. Dragging pans without it.
+                panActivationKeyCode={null}
                 proOptions={proOptions}
             >
                 <Background />
