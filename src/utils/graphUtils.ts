@@ -1,5 +1,6 @@
 import type { Node, Edge } from 'reactflow';
 import elk from 'elkjs/lib/elk.bundled';
+import { formatType, isObject } from './schemaValues';
 
 const elkInstance = new elk();
 
@@ -61,9 +62,10 @@ export const schemaToGraph = (schema: any): { nodes: Node[]; edges: Edge[] } => 
     const edges: Edge[] = [];
     let idCounter = 0;
 
-    const traverse = (obj: any, parentId: string | null, label: string) => {
+    const traverse = (value: any, parentId: string | null, label: string) => {
         const id = `node-${idCounter++}`;
-        const type = obj.type || 'object';
+        const obj = isObject(value) ? value : {};
+        const type = formatType(obj.type, 'object');
         nodes.push({
             id,
             data: { label: `${label} (${type})` },
@@ -85,13 +87,15 @@ export const schemaToGraph = (schema: any): { nodes: Node[]; edges: Edge[] } => 
                 animated: true,
             });
         }
-        if (obj.properties) {
-            Object.keys(obj.properties).forEach((key) => traverse(obj.properties[key], id, key));
+        if (isObject(obj.properties)) {
+            Object.entries(obj.properties).forEach(([key, prop]) => traverse(prop, id, key));
         } else if (obj.items) {
             traverse(obj.items, id, 'items');
         } else if (obj.definitions || obj.$defs) {
             const defs = obj.definitions || obj.$defs;
-            Object.keys(defs).forEach((key) => traverse(defs[key], id, `def: ${key}`));
+            if (isObject(defs)) {
+                Object.entries(defs).forEach(([key, def]) => traverse(def, id, `def: ${key}`));
+            }
         }
     };
     traverse(schema, null, 'Root');
