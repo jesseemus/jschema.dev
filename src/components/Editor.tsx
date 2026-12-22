@@ -403,6 +403,9 @@ export const MultiSchemaEditor: React.FC<MultiSchemaEditorProps> = ({
             setActiveFile(savedState.activeFile);
         } else if (validTabs.length > 0) {
             setActiveFile(validTabs[0]);
+        } else {
+            // The open file was deleted or moved: don't leave an editor that would recreate it
+            setActiveFile(prev => (prev && schemasMap.has(prev) ? prev : null));
         }
         
         // Load edited content
@@ -480,7 +483,7 @@ export const MultiSchemaEditor: React.FC<MultiSchemaEditorProps> = ({
         }
         
         const originalSchema = schemasMap.get(activeFile);
-        if (originalSchema) {
+        if (originalSchema !== undefined) {
             return typeof originalSchema === 'string' 
                 ? originalSchema 
                 : JSON.stringify(originalSchema, null, 2);
