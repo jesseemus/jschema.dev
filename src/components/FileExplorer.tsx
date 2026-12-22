@@ -260,7 +260,7 @@ export const FileExplorer: React.FC<FileExplorerProps> = ({
       }
     });
     
-    return Array.from(folders).sort();
+    return Array.from(folders).sort((a, b) => a.localeCompare(b));
   }, [schemasMap]);
 
   const fileTree = useMemo(() => {
@@ -271,7 +271,7 @@ export const FileExplorer: React.FC<FileExplorerProps> = ({
       children: [],
     };
 
-    const paths = Array.from(schemasMap.keys()).sort();
+    const paths = Array.from(schemasMap.keys()).sort((a, b) => a.localeCompare(b));
 
     paths.forEach((path) => {
       const parts = path.split('/');
