@@ -70,6 +70,9 @@ export const extractSchemaReferences = (schema: any, schemaName: string): Schema
     return refs;
 };
 
+export const extractAllReferences = (schemas: Map<string, unknown>): SchemaRelationship[] =>
+    Array.from(schemas).flatMap(([name, schema]) => extractSchemaReferences(schema, name));
+
 const extractEntityType = (schemaPath: string): string => {
     const withoutExtension = schemaPath.replace(/\.schema\.json$/, '');
 

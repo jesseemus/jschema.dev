@@ -13,7 +13,7 @@ import JSZip from 'jszip';
 import './App.css';
 import { schemaToGraph, layoutGraph } from './utils/graphUtils';
 import { fetchSchemaList, fetchRawSchema, fetchAndResolveSchema, type SchemaFile } from './utils/schemaLoader';
-import { extractSchemaReferences, createSchemaGraph, type SchemaRelationship } from './utils/schemaRelationships';
+import { extractSchemaReferences, extractAllReferences, createSchemaGraph, type SchemaRelationship } from './utils/schemaRelationships';
 import { editorStorage } from './utils/editorStorage';
 
 // Debounce helper
@@ -54,6 +54,8 @@ function App() {
   const [showUrlInput, setShowUrlInput] = useState(false);
   const [baseUrl, setBaseUrl] = useState('');
   const [schemasMap, setSchemasMap] = useState<Map<string, any>>(new Map());
+  // Latest map, for handlers that run after an await or a debounce delay
+  const schemasMapRef = useRef(schemasMap);
   const [autoLoadedFromUrl, setAutoLoadedFromUrl] = useState(false);
   const [allRelationships, setAllRelationships] = useState<SchemaRelationship[]>([]);
   const [expandedNodes, setExpandedNodes] = useState<Set<string>>(new Set());
@@ -150,35 +152,38 @@ function App() {
     }
   }, [isResizingPane, handlePaneResizeMove, handlePaneResizeEnd]);
 
+  useEffect(() => {
+    schemasMapRef.current = schemasMap;
+  }, [schemasMap]);
+
+  // Store a new set of schemas, then rebuild all relationships and the graph from it
+  const applySchemas = useCallback(async (newMap: Map<string, unknown>) => {
+    const allRefs = extractAllReferences(newMap);
+    schemasMapRef.current = newMap;
+    setSchemasMap(newMap);
+    setAllRelationships(allRefs);
+
+    const { nodes: rawNodes, edges: rawEdges } = createSchemaGraph(newMap, allRefs, expandedNodes);
+    const { nodes: layoutedNodes, edges: layoutedEdges } = await layoutGraph(rawNodes, rawEdges);
+    setNodes(layoutedNodes);
+    setEdges(layoutedEdges);
+    return allRefs;
+  }, [expandedNodes, setNodes, setEdges]);
+
   // Debounced schema change handler for multi-mode editor
   const handleMultiSchemaChange = useCallback((path: string, content: string) => {
+    // The file may have been deleted or moved during the debounce delay
+    if (!schemasMapRef.current.has(path)) return;
+
+    let parsed: unknown;
     try {
-      const parsed = JSON.parse(content);
-      setSchemasMap((prevMap) => {
-        const newMap = new Map(prevMap);
-        newMap.set(path, parsed);
-        
-        // Re-extract relationships and update graph
-        const allRefs: SchemaRelationship[] = [];
-        newMap.forEach((schemaData, schemaName) => {
-          const refs = extractSchemaReferences(schemaData, schemaName);
-          allRefs.push(...refs);
-        });
-        setAllRelationships(allRefs);
-        
-        // Update the graph
-        const { nodes: rawNodes, edges: rawEdges } = createSchemaGraph(newMap, allRefs, expandedNodes);
-        layoutGraph(rawNodes, rawEdges).then(({ nodes: layoutedNodes, edges: layoutedEdges }) => {
-          setNodes(layoutedNodes);
-          setEdges(layoutedEdges);
-        });
-        
-        return newMap;
-      });
-    } catch (e) {
+      parsed = JSON.parse(content);
+    } catch {
       // Invalid JSON, don't update
+      return;
     }
-  }, [expandedNodes, setNodes, setEdges]);
+    applySchemas(new Map(schemasMapRef.current).set(path, parsed));
+  }, [applySchemas]);
 
   const debouncedMultiSchemaChange = useMemo(
     () => debounce(handleMultiSchemaChange, 500),
