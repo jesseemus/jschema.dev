@@ -15,6 +15,7 @@
     "elkjs": "^0.12.2",
     "jszip": "^3.10.2",
     "lucide-react": "^1.95.0",
+    "monaco-editor": "^0.58.0",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
     "react-icons": "^5.7.0",
@@ -37,7 +38,7 @@
   },
   "overrides": {
     "monaco-editor": {
-      "dompurify": "^3.4.19"
+      "dompurify": "^3.5.0"
     }
   }
 }

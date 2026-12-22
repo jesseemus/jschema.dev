@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
-import Editor, { type OnMount } from '@monaco-editor/react';
+import type { OnMount } from '@monaco-editor/react';
+import { CodeEditor } from './CodeEditor';
 import { FileExplorer } from './FileExplorer';
 import { SchemaTab } from './SchemaTab';
 import { editorStorage } from '../utils/editorStorage';
@@ -273,7 +274,7 @@ export const JsonEditor: React.FC<JsonEditorProps> = ({
                 />
             )}
             <div className="editor-section">
-                <Editor
+                <CodeEditor
                     height="100%"
                     defaultLanguage="json"
                     value={value}
@@ -581,7 +582,7 @@ export const MultiSchemaEditor: React.FC<MultiSchemaEditorProps> = ({
                 </div>
                 <div className="editor-content">
                     {activeFile ? (
-                        <Editor
+                        <CodeEditor
                             key={activeFile}
                             height="100%"
                             defaultLanguage="json"
