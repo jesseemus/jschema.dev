@@ -15,6 +15,7 @@ import { schemaToGraph, layoutGraph } from './utils/graphUtils';
 import { fetchSchemaList, fetchRawSchema, fetchAndResolveSchema, type SchemaFile } from './utils/schemaLoader';
 import { extractSchemaReferences, extractAllReferences, createSchemaGraph, type SchemaRelationship } from './utils/schemaRelationships';
 import { editorStorage } from './utils/editorStorage';
+import { readJsonFiles, readZipJsonFiles, parseJsonFiles, alertFailedFiles, confirmReplace, type ImportedFile } from './utils/fileImport';
 
 // Debounce helper
 function debounce<T extends (...args: any[]) => any>(fn: T, delay: number): T {
@@ -832,38 +833,54 @@ function App() {
     URL.revokeObjectURL(url);
   }, [schemasMap]);
 
+  // Add files to the current schemas, asking before existing ones are replaced. Returns the files that were added.
+  const handleAddFiles = useCallback(async (files: ImportedFile[]): Promise<ImportedFile[]> => {
+    const { parsed, failed } = parseJsonFiles(files);
+    alertFailedFiles(failed);
+
+    const newMap = new Map<string, unknown>(schemasMapRef.current);
+    const newFiles: typeof parsed = [];
+    const existingFiles: typeof parsed = [];
+    parsed.forEach(file => {
+      if (newMap.has(file.path)) {
+        existingFiles.push(file);
+      } else {
+        newMap.set(file.path, file.schema);
+        newFiles.push(file);
+      }
+    });
+
+    const added = [...newFiles];
+    if (existingFiles.length > 0 && confirmReplace(existingFiles.map(file => file.path))) {
+      existingFiles.forEach(file => {
+        newMap.set(file.path, file.schema);
+        // Otherwise the editor would keep showing the edits of the replaced file
+        editorStorage.removeEditedContent(file.path);
+      });
+      added.push(...existingFiles);
+      setSingleSchemaPath(prev => (existingFiles.some(file => file.path === prev) ? null : prev));
+    }
+
+    if (added.length > 0) await applySchemas(newMap);
+    return added;
+  }, [applySchemas]);
+
   const handleImportSchemas = useCallback(async (event: React.ChangeEvent<HTMLInputElement>) => {
     const file = event.target.files?.[0];
     if (!file) return;
     
     setLoading(true);
     try {
-      const zip = await JSZip.loadAsync(file);
-      const newSchemasMap = new Map<string, any>();
-      const allRefs: SchemaRelationship[] = [];
+      const { parsed, failed } = parseJsonFiles(await readZipJsonFiles(file));
+      alertFailedFiles(failed);
       
-      const filePromises: Promise<void>[] = [];
-      zip.forEach((relativePath, zipEntry) => {
-        if (!zipEntry.dir && relativePath.endsWith('.json')) {
-          filePromises.push(
-            zipEntry.async('string').then((content) => {
-              try {
-                const parsed = JSON.parse(content);
-                newSchemasMap.set(relativePath, parsed);
-              } catch (e) {
-                console.error(`Failed to parse ${relativePath}:`, e);
-              }
-            })
-          );
-        }
-      });
-      
-      await Promise.all(filePromises);
-      
-      if (newSchemasMap.size === 0) {
+      if (parsed.length === 0) {
         alert('No valid JSON schema files found in the ZIP');
         return;
       }
+      
+      const newSchemasMap = new Map<string, unknown>(parsed.map(({ path, schema }) => [path, schema]));
+      const allRefs: SchemaRelationship[] = [];
       
       // Extract relationships
       newSchemasMap.forEach((schemaData, schemaName) => {
@@ -937,66 +954,24 @@ function App() {
 
     setLoading(true);
     try {
-      const newSchemasMap = new Map(schemasMap);
-      const allRefs: SchemaRelationship[] = [...allRelationships];
-      let addedCount = 0;
+      const importedFiles: ImportedFile[] = [];
 
       for (const file of files) {
         if (file.name.endsWith('.zip')) {
           try {
-            const zip = await JSZip.loadAsync(file);
-            const filePromises: Promise<void>[] = [];
-            
-            zip.forEach((relativePath, zipEntry) => {
-              if (!zipEntry.dir && relativePath.endsWith('.json')) {
-                filePromises.push(
-                  zipEntry.async('string').then((content) => {
-                    try {
-                      const parsed = JSON.parse(content);
-                      newSchemasMap.set(relativePath, parsed);
-                      const refs = extractSchemaReferences(parsed, relativePath);
-                      allRefs.push(...refs);
-                      addedCount++;
-                    } catch (e) {
-                      console.error(`Failed to parse ${relativePath}:`, e);
-                    }
-                  })
-                );
-              }
-            });
-            
-            await Promise.all(filePromises);
+            importedFiles.push(...await readZipJsonFiles(file));
           } catch (e) {
             console.error(`Failed to process ZIP ${file.name}:`, e);
             alert(`Failed to process ZIP file: ${file.name}`);
           }
         }
-        else if (file.name.endsWith('.json')) {
-          try {
-            const content = await file.text();
-            const parsed = JSON.parse(content);
-            
-            const path = file.name;
-            newSchemasMap.set(path, parsed);
-            const refs = extractSchemaReferences(parsed, path);
-            allRefs.push(...refs);
-            addedCount++;
-          } catch (e) {
-            console.error(`Failed to parse ${file.name}:`, e);
-            alert(`Failed to parse JSON file: ${file.name}. Make sure it's valid JSON.`);
-          }
-        }
       }
+      importedFiles.push(...await readJsonFiles(files));
 
+      const addedCount = (await handleAddFiles(importedFiles)).length;
       if (addedCount > 0) {
-        setSchemasMap(newSchemasMap);
-        setAllRelationships(allRefs);
-        
-        const { nodes: rawNodes, edges: rawEdges } = createSchemaGraph(newSchemasMap, allRefs, expandedNodes);
-        const { nodes: layoutedNodes, edges: layoutedEdges } = await layoutGraph(rawNodes, rawEdges);
-        setNodes(layoutedNodes);
-        setEdges(layoutedEdges);
-        
+        const newSchemasMap = schemasMapRef.current;
+        const allRefs = extractAllReferences(newSchemasMap);
         const summary = `// Loaded ${newSchemasMap.size} schemas (${addedCount} new)\n// Found ${allRefs.length} $ref relationships\n\n` +
           `Schemas:\n${Array.from(newSchemasMap.keys()).map(name => `- ${name}`).join('\n')}`;
         setSchema(summary);
@@ -1017,7 +992,7 @@ function App() {
     } finally {
       setLoading(false);
     }
-  }, [schemasMap, allRelationships, expandedNodes, viewMode, setNodes, setEdges]);
+  }, [handleAddFiles, viewMode]);
 
   return (
     <div 
@@ -1131,22 +1106,7 @@ function App() {
                 schemasMap={schemasMap} 
                 onPropertyClick={handleEditorClick}
                 onSchemaChange={debouncedMultiSchemaChange}
-                onAddSchema={(path, content) => {
-                  const parsed = JSON.parse(content);
-                  const newMap = new Map(schemasMap);
-                  newMap.set(path, parsed);
-                  setSchemasMap(newMap);
-                  
-                  const refs = extractSchemaReferences(parsed, path);
-                  const allRefs = [...allRelationships, ...refs];
-                  setAllRelationships(allRefs);
-                  
-                  const { nodes: rawNodes, edges: rawEdges } = createSchemaGraph(newMap, allRefs, expandedNodes);
-                  layoutGraph(rawNodes, rawEdges).then(({ nodes: layoutedNodes, edges: layoutedEdges }) => {
-                    setNodes(layoutedNodes);
-                    setEdges(layoutedEdges);
-                  });
-                }}
+                onAddFiles={handleAddFiles}
                 onMoveFile={handleMoveFile}
                 onDeleteFile={handleDeleteFile}
                 onCopyFile={handleCopyFile}
@@ -1165,23 +1125,9 @@ function App() {
                 onChange={handleEditorChange} 
                 onPropertyClick={handleEditorClick}
                 schemasMap={schemasMap}
-                onAddSchema={(path, content) => {
-                  const parsed = JSON.parse(content);
-                  const newMap = new Map(schemasMap);
-                  newMap.set(path, parsed);
-                  setSchemasMap(newMap);
-                  
-                  const refs = extractSchemaReferences(parsed, path);
-                  const allRefs = [...allRelationships, ...refs];
-                  setAllRelationships(allRefs);
-                  
-                  const { nodes: rawNodes, edges: rawEdges } = createSchemaGraph(newMap, allRefs, expandedNodes);
-                  layoutGraph(rawNodes, rawEdges).then(({ nodes: layoutedNodes, edges: layoutedEdges }) => {
-                    setNodes(layoutedNodes);
-                    setEdges(layoutedEdges);
-                  });
-                  
-                  editorStorage.saveEditedContent(path, content);
+                onAddFiles={async (files) => {
+                  const added = await handleAddFiles(files);
+                  added.forEach(({ path, content }) => editorStorage.saveEditedContent(path, content));
                 }}
                 onMoveFile={handleMoveFile}
                 onDeleteFile={handleDeleteFile}

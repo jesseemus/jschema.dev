@@ -1,5 +1,6 @@
 import React, { useState, useMemo, useCallback } from 'react';
 import './FileExplorer.css';
+import { readJsonFiles, type ImportedFile } from '../utils/fileImport';
 import { FaCopy, FaFile, FaFileCirclePlus, FaFolder, FaFolderClosed, FaFolderOpen, FaFolderPlus, FaTrash, FaBolt } from 'react-icons/fa6';
 import { PiSquareSplitHorizontal, PiSquareSplitVertical } from 'react-icons/pi';
 
@@ -16,7 +17,7 @@ interface FileExplorerProps {
   activeFile: string | null;
   openTabs: string[];
   onFileSelect: (path: string) => void;
-  onAddFile?: (path: string, content: string) => void;
+  onAddFiles?: (files: ImportedFile[]) => void;
   onMoveFile?: (oldPath: string, newPath: string) => void;
   onDeleteFile?: (path: string) => void;
   onCopyFile?: (path: string) => void;
@@ -154,7 +155,7 @@ export const FileExplorer: React.FC<FileExplorerProps> = ({
   activeFile,
   openTabs,
   onFileSelect,
-  onAddFile,
+  onAddFiles,
   onMoveFile,
   onDeleteFile,
   onCopyFile,
@@ -208,21 +209,10 @@ export const FileExplorer: React.FC<FileExplorerProps> = ({
     onDragStateReset?.();
     
     const files = Array.from(e.dataTransfer.files);
-    if (files.length > 0 && onAddFile) {
-      for (const file of files) {
-        if (file.name.endsWith('.json')) {
-          try {
-            const content = await file.text();
-            JSON.parse(content);
-            
-            const fullPath = targetPath ? `${targetPath}/${file.name}` : file.name;
-            onAddFile(fullPath, content);
-          } catch (e) {
-            console.error(`Failed to parse ${file.name}:`, e);
-            alert(`Failed to parse JSON file: ${file.name}. Make sure it's valid JSON.`);
-          }
-        }
-      }
+    if (files.length > 0 && onAddFiles) {
+      // Files dropped on a file row go to the folder of that file
+      const folder = isDir ? targetPath : targetPath.split('/').slice(0, -1).join('/');
+      onAddFiles(await readJsonFiles(files, folder));
       setDraggedPath(null);
       return;
     }
@@ -245,7 +235,7 @@ export const FileExplorer: React.FC<FileExplorerProps> = ({
     }
     
     setDraggedPath(null);
-  }, [draggedPath, onMoveFile, onAddFile, onDragStateReset]);
+  }, [draggedPath, onMoveFile, onAddFiles, onDragStateReset]);
 
   // Get all folder paths from schemasMap
   const folderPaths = useMemo(() => {
@@ -310,7 +300,7 @@ export const FileExplorer: React.FC<FileExplorerProps> = ({
   }, [schemasMap]);
 
   const handleAddFile = () => {
-    if (newFileName.trim() && onAddFile) {
+    if (newFileName.trim() && onAddFiles) {
       let fileName = newFileName.trim();
       
       // For files, ensure proper extension
@@ -341,7 +331,7 @@ export const FileExplorer: React.FC<FileExplorerProps> = ({
           "type": "object",
           "properties": {}
         }, null, 2);
-        onAddFile(fullPath, defaultSchema);
+        onAddFiles([{ path: fullPath, content: defaultSchema }]);
       }
       
       setNewFileName('');
@@ -374,7 +364,7 @@ export const FileExplorer: React.FC<FileExplorerProps> = ({
               <FaBolt />
             </button>
           )}
-          {onAddFile && (
+          {onAddFiles && (
             <>
               <button 
                 className="explorer-action-btn" 
@@ -495,7 +485,7 @@ export const FileExplorer: React.FC<FileExplorerProps> = ({
         ) : (
           <div className="empty-explorer">
             <p>No schemas loaded</p>
-            {onAddFile && (
+            {onAddFiles && (
               <div className="empty-explorer-actions">
                 <button 
                   className="add-first-file-btn"
