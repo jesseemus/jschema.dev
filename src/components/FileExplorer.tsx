@@ -326,6 +326,10 @@ export const FileExplorer: React.FC<FileExplorerProps> = ({
         alert(`Folder "${fileName}" will be created when you add a file to it. The path is now set.`);
         return;
       } else {
+        if (schemasMap.has(fullPath)) {
+          alert(`"${fullPath}" already exists. Choose another name.`);
+          return;
+        }
         const defaultSchema = JSON.stringify({
           "$schema": "http://json-schema.org/draft-07/schema#",
           "type": "object",

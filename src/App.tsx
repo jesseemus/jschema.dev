@@ -678,7 +678,8 @@ function App() {
 
   const handleMoveFile = useCallback((oldPath: string, newPath: string) => {
     const schemaData = schemasMap.get(oldPath);
-    if (!schemaData) return;
+    if (schemaData === undefined) return;
+    if (schemasMap.has(newPath) && !confirmReplace([newPath])) return;
     
     const newMap = new Map(schemasMap);
     newMap.delete(oldPath);
@@ -690,6 +691,7 @@ function App() {
     });
     
     // Update editorStorage
+    editorStorage.removeEditedContent(newPath);
     const editedContent = editorStorage.loadAllEditedContent();
     if (editedContent[oldPath]) {
       editorStorage.saveEditedContent(newPath, editedContent[oldPath]);
