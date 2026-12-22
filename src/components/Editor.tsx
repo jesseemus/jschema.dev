@@ -3,6 +3,7 @@ import Editor, { type OnMount } from '@monaco-editor/react';
 import { FileExplorer } from './FileExplorer';
 import { SchemaTab } from './SchemaTab';
 import { editorStorage } from '../utils/editorStorage';
+import { getJsonFileAtColumn } from '../utils/clickTarget';
 import './SchemaTab.css';
 import './MultiSchemaEditor.css';
 
@@ -223,9 +224,9 @@ export const JsonEditor: React.FC<JsonEditorProps> = ({
                     if (model) {
                         const lineContent = model.getLineContent(position.lineNumber);
                         
-                        const jsonMatch = lineContent.match(/([a-zA-Z0-9._-]+\.json)/);
-                        if (jsonMatch) {
-                            onPropertyClick(jsonMatch[1]);
+                        const jsonFile = getJsonFileAtColumn(lineContent, position.column);
+                        if (jsonFile) {
+                            onPropertyClick(jsonFile);
                             return;
                         }
                         
@@ -522,9 +523,9 @@ export const MultiSchemaEditor: React.FC<MultiSchemaEditorProps> = ({
                     if (model) {
                         const lineContent = model.getLineContent(position.lineNumber);
                         
-                        const jsonMatch = lineContent.match(/([a-zA-Z0-9._-]+\.json)/);
-                        if (jsonMatch) {
-                            onPropertyClick(jsonMatch[1]);
+                        const jsonFile = getJsonFileAtColumn(lineContent, position.column);
+                        if (jsonFile) {
+                            onPropertyClick(jsonFile);
                             return;
                         }
                         
