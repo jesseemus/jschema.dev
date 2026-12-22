@@ -64,6 +64,8 @@ function App() {
   const [isEditorMinimized, setIsEditorMinimized] = useState(window.innerWidth <= 768);
   const [viewMode, setViewMode] = useState<'single' | 'multi'>('multi');
   const [selectedSchemaPath, setSelectedSchemaPath] = useState<string | null>(null);
+  // File shown in the single-mode editor, null if its content doesn't come from schemasMap
+  const [singleSchemaPath, setSingleSchemaPath] = useState<string | null>(null);
   const reactFlowInstance = useRef<ReactFlowInstance | null>(null);
   const [isDraggingOver, setIsDraggingOver] = useState(false);
   const dragCounterRef = useRef(0);
@@ -73,6 +75,7 @@ function App() {
   type NavigationState = {
     label: string;
     schema: string;
+    singleSchemaPath: string | null;
     nodes: Node[];
     edges: any[];
     viewMode: 'single' | 'multi';
@@ -380,6 +383,7 @@ function App() {
         console.log('Not a list URL, trying as direct schema');
         const resolved = await fetchAndResolveSchema(baseUrl);
         setSchema(JSON.stringify(resolved, null, 2));
+        setSingleSchemaPath(null);
         setViewMode('single');
       }
     } catch (e: any) {
@@ -396,6 +400,7 @@ function App() {
     try {
       const resolved = await fetchAndResolveSchema(url);
       setSchema(JSON.stringify(resolved, null, 2));
+      setSingleSchemaPath(null);
       setViewMode('single');
     } catch (e: any) {
       const message = e?.message || 'Failed to load/resolve schema';
@@ -560,6 +565,7 @@ function App() {
 
     if (node.data.schemaData) {
       setSchema(JSON.stringify(node.data.schemaData, null, 2));
+      setSingleSchemaPath(node.data.schemaName);
       console.log('After setting schema, viewMode should still be:', viewMode);
     }
 
@@ -588,6 +594,7 @@ function App() {
       const summary = `// Loaded ${schemasMap.size} schemas\n// Found ${allRelationships.length} $ref relationships\n\n` +
         `Schemas:\n${Array.from(schemasMap.keys()).map(name => `- ${name}`).join('\n')}`;
       setSchema(summary);
+      setSingleSchemaPath(null);
     }
   }, [schemasMap, allRelationships]);
 
@@ -600,6 +607,7 @@ function App() {
     const currentState: NavigationState = {
       label: navigationHistory.length === 0 ? 'Root' : selectedNode.data.label || selectedNode.id,
       schema,
+      singleSchemaPath,
       nodes,
       edges,
       viewMode,
@@ -612,6 +620,7 @@ function App() {
     const schemaData = selectedNode.data.schemaData;
     const schemaStr = JSON.stringify(schemaData, null, 2);
     setSchema(schemaStr);
+    setSingleSchemaPath(selectedNode.data.schemaName);
 
     try {
       const { nodes: rawNodes, edges: rawEdges } = schemaToGraph(schemaData);
@@ -630,7 +639,7 @@ function App() {
     } catch (e) {
       console.error('Failed to generate graph for drilled-down schema:', e);
     }
-  }, [selectedNodeId, nodes, schema, edges, viewMode, navigationHistory, schemasMap, allRelationships]);
+  }, [selectedNodeId, nodes, schema, singleSchemaPath, edges, viewMode, navigationHistory, schemasMap, allRelationships]);
 
   const handleNavigateBack = useCallback(async (index: number) => {
     if (index < 0 || index >= navigationHistory.length) return;
@@ -638,6 +647,7 @@ function App() {
     const targetState = navigationHistory[index];
 
     setSchema(targetState.schema);
+    setSingleSchemaPath(targetState.singleSchemaPath);
     setNodes(targetState.nodes);
     setEdges(targetState.edges);
     setViewMode(targetState.viewMode);
@@ -673,6 +683,10 @@ function App() {
     newMap.delete(oldPath);
     newMap.set(newPath, schemaData);
     setSchemasMap(newMap);
+    setSingleSchemaPath(prev => {
+      if (prev === oldPath) return newPath;
+      return prev === newPath ? null : prev;
+    });
     
     // Update editorStorage
     const editedContent = editorStorage.loadAllEditedContent();
@@ -719,6 +733,7 @@ function App() {
     }
     
     setSchemasMap(newMap);
+    setSingleSchemaPath(prev => (prev && newMap.has(prev) ? prev : null));
     
     // Re-extract relationships and update graph
     const allRefs: SchemaRelationship[] = [];
@@ -781,6 +796,7 @@ function App() {
   const handleClearAll = useCallback(() => {
     // Clear all schemas
     setSchemasMap(new Map());
+    setSingleSchemaPath(null);
     
     // Clear all edited content from storage
     schemasMap.forEach((_, path) => {
@@ -1173,19 +1189,18 @@ function App() {
                 onClearAll={handleClearAll}
                 onDragStateReset={resetDragState}
                 onSwitchToMultiMode={() => {
-                  // First, sync current schema content back to schemasMap
-                  // The 'example.schema.json' is the default file, or find the first entry
+                  // First, sync edits of the open schema back to the file it came from (none if loaded by URL)
                   const updatedMap = new Map(schemasMap);
-                  try {
-                    const parsed = JSON.parse(schema);
-                    // Update the first schema entry (usually example.schema.json) with current content
-                    const firstKey = Array.from(schemasMap.keys())[0];
-                    if (firstKey) {
-                      updatedMap.set(firstKey, parsed);
-                      editorStorage.saveEditedContent(firstKey, schema);
+                  if (singleSchemaPath && schemasMap.has(singleSchemaPath)) {
+                    try {
+                      const parsed = JSON.parse(schema);
+                      if (JSON.stringify(parsed) !== JSON.stringify(schemasMap.get(singleSchemaPath))) {
+                        updatedMap.set(singleSchemaPath, parsed);
+                        editorStorage.saveEditedContent(singleSchemaPath, schema);
+                      }
+                    } catch {
+                      // If current schema isn't valid JSON (e.g., it's a summary), skip sync
                     }
-                  } catch (e) {
-                    // If current schema isn't valid JSON (e.g., it's a summary), skip sync
                   }
                   
                   // Generate relationships and switch to multi-mode
