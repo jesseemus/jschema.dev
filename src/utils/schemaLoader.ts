@@ -1,4 +1,5 @@
 import $RefParser from '@apidevtools/json-schema-ref-parser';
+import type { ImportedFile } from './fileImport';
 
 const DEFAULT_BASE_URL = 'https://plannerschemas.blob.core.windows.net/schemas';
 
@@ -73,6 +74,29 @@ export const fetchAndResolveSchema = async (url: string): Promise<any> => {
     }
 };
 
+// Get a schema exactly as it is written, making sure that it is valid JSON
+export const fetchSchemaText = async (url: string): Promise<string> => {
+    const response = await fetch(url);
+    if (!response.ok) {
+        throw new Error(`HTTP ${response.status}: ${response.statusText}`);
+    }
+    const text = await response.text();
+    JSON.parse(text);
+    return text;
+};
+
+// Get all schemas of a list, skipping the ones that can't be loaded
+export const fetchAllSchemas = async (list: SchemaFile[]): Promise<ImportedFile[]> => {
+    const files: ImportedFile[] = [];
+    for (const { name, url } of list) {
+        try {
+            files.push({ path: name, content: await fetchSchemaText(url) });
+        } catch (e) {
+            console.error(`Failed to load ${name}:`, e);
+        }
+    }
+    return files;
+};
 export const fetchRawSchema = async (url: string): Promise<any> => {
     try {
         const response = await fetch(url);
