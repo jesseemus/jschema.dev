@@ -19,13 +19,21 @@ interface WorkspaceRecord {
     revision: string;
     // null: the unchanged examples, which are not stored
     paths: string[] | null;
+    missingExamples: string[];
 }
 
 export interface SavedWorkspace {
     // null if nothing is saved
     revision: string | null;
+    // null for the unchanged examples
     files: Files | null;
+    // Examples that could not be loaded when the files were saved
+    missingExamples: string[];
+    // Files that should be there, but have no content
+    lostFiles: string[];
     open: OpenFiles;
+    // Edits from localStorage that the files already contain
+    mergedEdits: string | null;
 }
 
 export interface FileChanges {
@@ -35,6 +43,8 @@ export interface FileChanges {
     files: Files | null;
     // What the database contains at baseRevision
     stored: Files;
+    missingExamples: readonly string[];
+    mergedEdits: string | null;
 }
 
 // The saved workspace was changed by another browser tab
@@ -83,27 +93,32 @@ export class WorkspaceDb {
     async load(): Promise<SavedWorkspace> {
         let workspace: WorkspaceRecord | undefined;
         let open: Partial<OpenFiles> | undefined;
+        let mergedEdits: string | undefined;
         let records: FileRecord[] = [];
         await this.#transaction('readonly', tx => {
             const meta = tx.objectStore(META);
             meta.get('workspace').onsuccess = e => { workspace = (e.target as IDBRequest).result; };
             meta.get('open').onsuccess = e => { open = (e.target as IDBRequest).result; };
+            meta.get('mergedEdits').onsuccess = e => { mergedEdits = (e.target as IDBRequest).result; };
             tx.objectStore(FILES).getAll().onsuccess = e => { records = (e.target as IDBRequest).result; };
         });
-        if (!workspace) return { revision: null, files: null, open: asOpenFiles(open) };
-
-        const { revision, paths } = workspace;
+        const { revision = null, paths = null, missingExamples = [] } = workspace ?? {};
         // "paths" gives the order, the records themselves come sorted by path
         const byPath = new Map(records.map(record => [record.path, record]));
+        const lostFiles: string[] = [];
         const files = paths && new Map(paths.flatMap(path => {
             const record = byPath.get(path);
+            if (!record) lostFiles.push(path);
             return record ? [[path, fromRecord(record)] as const] : [];
         }));
-        return { revision, files, open: asOpenFiles(open) };
+        return {
+            revision, files, missingExamples, lostFiles, open: asOpenFiles(open), mergedEdits: mergedEdits ?? null,
+        };
     }
 
     // Save the files, all of the changes or none, and return the new revision
-    async saveFiles({ baseRevision, files, stored }: FileChanges): Promise<string> {
+    async saveFiles(changes: FileChanges): Promise<string> {
+        const { baseRevision, files, stored, missingExamples, mergedEdits } = changes;
         const isReplacing = baseRevision === 'any';
         const revision = createRevision();
         let conflict = false;
@@ -118,8 +133,13 @@ export class WorkspaceDb {
             after.forEach((file, path) => {
                 if (before.get(path) !== file) store.put(toRecord(path, file));
             });
-            const workspace: WorkspaceRecord = { revision, paths: files && [...files.keys()] };
-            tx.objectStore(META).put(workspace, 'workspace');
+            const workspace: WorkspaceRecord = {
+                revision, paths: files && [...files.keys()], missingExamples: [...missingExamples],
+            };
+            const meta = tx.objectStore(META);
+            meta.put(workspace, 'workspace');
+            if (mergedEdits === null) meta.delete('mergedEdits');
+            else meta.put(mergedEdits, 'mergedEdits');
         };
         try {
             await this.#transaction('readwrite', tx => {

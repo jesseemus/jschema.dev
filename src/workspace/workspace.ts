@@ -4,7 +4,7 @@ import type { ImportedFile } from '../utils/fileImport';
 import { loadExamples, type Examples } from './examples';
 import { createFiles, FileStore, NOTHING_OPEN, sameItems, type Files, type OpenFiles } from './fileStore';
 import { applyEdits, readLegacyData, recoverEdits, type LegacyData } from './legacyStorage';
-import { ConflictError, WorkspaceDb, type SavedWorkspace } from './workspaceDb';
+import { ConflictError, WorkspaceDb, type FileChanges, type SavedWorkspace } from './workspaceDb';
 
 // Why changes are not being saved
 export type SaveProblem =
@@ -14,6 +14,10 @@ export type SaveProblem =
     | 'failed'
     | 'conflict'; // another browser tab changed the saved workspace
 
+// Whether other files are shown now. "incomplete": some examples could not be loaded. "changed": the user changed
+// something while they were loading. The files are left as they are in both cases.
+export type ReplaceResult = 'done' | 'incomplete' | 'changed';
+
 export interface WorkspaceOptions {
     db?: WorkspaceDb;
     loadExamples?: () => Promise<Examples>;
@@ -21,6 +25,10 @@ export interface WorkspaceOptions {
 }
 
 const NO_FILES: Files = new Map();
+
+const NOTHING_SAVED: SavedWorkspace = {
+    revision: null, files: null, missingExamples: [], lostFiles: [], open: NOTHING_OPEN, mergedEdits: null,
+};
 
 const isSameOpen = (a: OpenFiles, b: OpenFiles): boolean =>
     a.activeFile === b.activeFile && sameItems(a.openTabs, b.openTabs);
@@ -45,6 +53,9 @@ export class Workspace {
     #saved: { files: Files; open: OpenFiles } = { files: this.store.getState().files, open: NOTHING_OPEN };
     #stored: Files = NO_FILES;
     #saving: Promise<void> | null = null;
+    // Old edits, until they are saved together with everything they belong to
+    #legacy: LegacyData | null = null;
+    #lostFiles: readonly string[] = [];
 
     constructor(options: WorkspaceOptions = {}) {
         this.#db = options.db ?? new WorkspaceDb();
@@ -54,6 +65,11 @@ export class Workspace {
     }
 
     readonly getProblem = (): SaveProblem | null => this.#problem;
+
+    // Saved files that could not be read back
+    get lostFiles(): readonly string[] {
+        return this.#lostFiles;
+    }
 
     readonly subscribeProblem = (listener: () => void): (() => void) => {
         this.#listeners.add(listener);
@@ -84,17 +100,26 @@ export class Workspace {
         await this.#saving;
     }
 
-    // False if the examples could not be loaded. The files are left as they are then.
-    async resetToExamples(): Promise<boolean> {
-        const { files, complete } = await this.#loadExamples();
-        if (complete) this.#showUnchanged(createFiles(files));
-        return complete;
+    async resetToExamples(): Promise<ReplaceResult> {
+        const before = this.store.getState().files;
+        const { files, missing } = await this.#loadExamples();
+        if (missing.length > 0) return 'incomplete';
+        if (this.store.getState().files !== before) return 'changed';
+        this.#showUnchanged(createFiles(files));
+        return 'done';
     }
 
     // After a conflict: drop the changes of this browser tab
-    async loadSaved(): Promise<void> {
-        await this.#adopt(await this.#db.load());
+    async loadSaved(): Promise<ReplaceResult> {
+        const before = this.store.getState().files;
+        const saved = await this.#db.load();
+        const examples = await this.#loadExamplesFor(saved);
+        if (!saved.files && examples.missing.length > 0) return 'incomplete';
+        if (this.store.getState().files !== before) return 'changed';
+        this.#show(saved, examples);
         this.#setProblem(null);
+        await this.flush();
+        return 'done';
     }
 
     // After a conflict: drop the changes of the other browser tab
@@ -112,54 +137,59 @@ export class Workspace {
     }
 
     async #startSaved(): Promise<void> {
-        const legacy = this.#readLegacyData();
+        this.#legacy = this.#readLegacyData();
         let loaded: SavedWorkspace | null = null;
         try {
             loaded = await this.#db.load();
         } catch (e) {
             console.error('Failed to load the saved workspace:', e);
         }
-        await this.#adopt(loaded ?? { revision: null, files: null, open: NOTHING_OPEN }, legacy);
+        const saved = loaded ?? NOTHING_SAVED;
+        this.#show(saved, await this.#loadExamplesFor(saved));
         if (!loaded) {
             this.#setProblem('unavailable');
             return;
         }
 
-        if (legacy) this.#removeWhenSaved(legacy);
         this.store.subscribe(() => void this.flush());
         await this.flush();
         if (this.getProblem() === 'conflict') {
             // Another browser tab saved between the load and the migration, so migrate into its files instead
-            try {
-                await this.#adopt(await this.#db.load(), legacy);
-                this.#setProblem(null);
-                await this.flush();
-            } catch (e) {
-                console.error('Failed to load the saved workspace:', e);
-            }
+            await this.loadSaved().catch(e => console.error('Failed to load the saved workspace:', e));
         }
     }
 
-    async #adopt(loaded: SavedWorkspace, legacy: LegacyData | null = null): Promise<void> {
-        const { revision, files, open } = loaded;
-        const edits = legacy?.edits ?? new Map<string, string>();
-        const base = files ?? createFiles((await this.#loadExamples()).files);
-        const merged = files ? recoverEdits(base, edits) : applyEdits(base, edits);
-        const openFiles = legacy && open.openTabs.length === 0 ? legacy.open : open;
+    async #loadExamplesFor({ files, missingExamples }: SavedWorkspace): Promise<Examples> {
+        return !files || missingExamples.length > 0 ? this.#loadExamples() : { files: [], missing: [] };
+    }
 
-        this.#revision = revision;
+    // Show the saved files, completed with old edits and with examples that were missing so far
+    #show(saved: SavedWorkspace, examples: Examples): void {
+        const { files, missingExamples, open } = saved;
+        const exampleFiles = createFiles(examples.files);
+        const legacy = this.#legacy;
+        const isMerged = !legacy || legacy.rawEdits === saved.mergedEdits;
+        const edits = isMerged ? new Map<string, string>() : legacy.edits;
+
+        const base = files ?? exampleFiles;
+        const found = [...exampleFiles].filter(([path]) => missingExamples.includes(path) && !base.has(path));
+        const completed = found.length > 0 ? new Map([...base, ...found]) : base;
+        const merged = files ? recoverEdits(completed, edits) : applyEdits(base, edits);
+        const stillMissing = files ? missingExamples.filter(path => examples.missing.includes(path)) : examples.missing;
+
+        this.#lostFiles = saved.lostFiles;
+        this.#revision = saved.revision;
         this.#stored = files ?? NO_FILES;
         this.#saved = { files: base, open };
         if (!files) this.#unchanged = base;
-        this.store.replaceAll(merged, openFiles);
+        this.store.replaceAll(merged, legacy && open.openTabs.length === 0 ? legacy.open : open, stillMissing);
     }
 
-    #removeWhenSaved(legacy: LegacyData): void {
-        const unsubscribe = this.subscribeProblem(() => {
-            if (this.#problem || this.hasUnsavedChanges()) return;
-            unsubscribe();
-            legacy.remove();
-        });
+    // The old data stays as a backup until the examples are complete
+    #finishMigration(): void {
+        if (!this.#legacy || this.store.getState().missingExamples.length > 0) return;
+        this.#legacy.remove();
+        this.#legacy = null;
     }
 
     #showUnchanged(files: Files): void {
@@ -180,6 +210,7 @@ export class Workspace {
                 const open = { openTabs, activeFile };
                 const sameOpen = isSameOpen(open, this.#saved.open);
                 if (files === this.#saved.files && sameOpen) {
+                    this.#finishMigration();
                     this.#setProblem(null);
                     return;
                 }
@@ -200,10 +231,13 @@ export class Workspace {
         }
     }
 
-    async #saveFiles(baseRevision: string | null): Promise<void> {
-        const { files } = this.store.getState();
+    async #saveFiles(baseRevision: FileChanges['baseRevision']): Promise<void> {
+        const { files, missingExamples } = this.store.getState();
         const content = files === this.#unchanged ? null : files;
-        this.#revision = await this.#db.saveFiles({ baseRevision, files: content, stored: this.#stored });
+        this.#revision = await this.#db.saveFiles({
+            baseRevision, files: content, stored: this.#stored, missingExamples,
+            mergedEdits: this.#legacy?.rawEdits ?? null,
+        });
         this.#stored = content ?? NO_FILES;
         this.#saved.files = files;
     }

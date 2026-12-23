@@ -24,6 +24,8 @@ export interface WorkspaceState extends OpenFiles {
     readonly schemas: ReadonlyMap<string, unknown>;
     // File shown alone, null when all files are shown
     readonly focusedFile: string | null;
+    // Examples that could not be loaded yet and still belong to the files
+    readonly missingExamples: readonly string[];
 }
 
 // An invalid text keeps the value of the previous version
@@ -65,6 +67,7 @@ const EMPTY: WorkspaceState = {
     paths: [],
     schemas: new Map(),
     focusedFile: null,
+    missingExamples: [],
 };
 
 export class FileStore {
@@ -78,8 +81,8 @@ export class FileStore {
         return () => this.#listeners.delete(listener);
     };
 
-    replaceAll(files: Files, open: OpenFiles = NOTHING_OPEN): void {
-        this.#update({ files, ...open, focusedFile: null });
+    replaceAll(files: Files, open: OpenFiles = NOTHING_OPEN, missingExamples: readonly string[] = []): void {
+        this.#update({ files, ...open, focusedFile: null, missingExamples });
     }
 
     // Change the text of an existing file. A deleted file is not brought back by a late edit.
@@ -119,12 +122,16 @@ export class FileStore {
 
     // Remove a file, or a folder with everything in it
     remove(path: string): void {
-        const { files } = this.#state;
+        const { files, missingExamples } = this.#state;
         const isRemoved = files.has(path)
             ? (key: string) => key === path
             : (key: string) => key.startsWith(`${path}/`);
         const kept = [...files].filter(([key]) => !isRemoved(key));
-        if (kept.length < files.size) this.#update({ files: new Map(kept) });
+        if (kept.length === files.size) return;
+        this.#update({
+            files: new Map(kept),
+            missingExamples: missingExamples.filter(key => !isRemoved(key)),
+        });
     }
 
     openTab(path: string): void {
@@ -156,6 +163,10 @@ export class FileStore {
             if (!samePaths || !sameItems(values, [...previous.schemas.values()])) {
                 next.schemas = new Map(paths.map((path, i) => [path, values[i]]));
             }
+        }
+
+        if (next.missingExamples.some(path => files.has(path))) {
+            next.missingExamples = next.missingExamples.filter(path => !files.has(path));
         }
 
         const openTabs = next.openTabs.filter(tab => files.has(tab));

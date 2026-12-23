@@ -7,6 +7,8 @@ const ACTIVE_FILE = 'schemavisu_activeFile';
 
 export interface LegacyData {
     edits: Map<string, string>;
+    // The edits as they are stored, null if there are none
+    rawEdits: string | null;
     open: OpenFiles;
     // Delete the old data, except what an old version of the app has written since it was read
     remove: () => void;
@@ -40,6 +42,7 @@ export const readLegacyData = (getStorage: () => Storage = () => localStorage): 
         const tabs = parseJson(tabsText);
         return {
             edits,
+            rawEdits: readable ? editsText : null,
             open: {
                 openTabs: Array.isArray(tabs) ? tabs.filter(tab => typeof tab === 'string') : [],
                 activeFile,

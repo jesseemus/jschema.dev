@@ -3,7 +3,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { createFiles } from '../src/workspace/fileStore';
 import { Workspace } from '../src/workspace/workspace';
 import { WorkspaceDb } from '../src/workspace/workspaceDb';
-import { A, B, EXAMPLES, fakeStorage, openTab, textsOf, useEmptyBrowser } from './helpers';
+import { A, B, EXAMPLES, examplesWithout, fakeStorage, openTab, textsOf, useEmptyBrowser } from './helpers';
 
 const BIG = '{"maximum": 9223372036854775807}';
 
@@ -58,7 +58,7 @@ describe('saving and restoring', () => {
         const tab = await openTab();
         tab.store.replaceAll(createFiles([{ path: 'mine.json', content: '1' }]));
         await tab.flush();
-        expect(await tab.resetToExamples()).toBe(true);
+        expect(await tab.resetToExamples()).toBe('done');
         await tab.flush();
         expect(tab.hasUserContent()).toBe(false);
         expect(Object.keys(textsOf(await openTab()))).toEqual([B, A]);
@@ -66,9 +66,9 @@ describe('saving and restoring', () => {
     });
 
     it('keeps the files if the examples can not be loaded', async () => {
-        const tab = await openTab({ loadExamples: async () => ({ files: [EXAMPLES[0]], complete: false }) });
+        const tab = await openTab({ loadExamples: examplesWithout(A) });
         tab.store.write(B, '1');
-        expect(await tab.resetToExamples()).toBe(false);
+        expect(await tab.resetToExamples()).toBe('incomplete');
         expect(textsOf(tab)).toEqual({ [B]: '1' });
     });
 });
@@ -221,7 +221,7 @@ it('lets changes wait until the files are loaded', async () => {
     const tab = new Workspace({
         loadExamples: async () => {
             await new Promise(resolve => setTimeout(resolve, 20));
-            return { files: EXAMPLES, complete: true };
+            return { files: EXAMPLES, missing: [] };
         },
         readLegacyData: () => null,
     });

@@ -1,5 +1,6 @@
 import { IDBFactory } from 'fake-indexeddb';
 import type { ImportedFile } from '../src/utils/fileImport';
+import type { Examples } from '../src/workspace/examples';
 import { readLegacyData } from '../src/workspace/legacyStorage';
 import { Workspace, type WorkspaceOptions } from '../src/workspace/workspace';
 import { WorkspaceDb } from '../src/workspace/workspaceDb';
@@ -10,6 +11,12 @@ export const EXAMPLES: ImportedFile[] = [
     { path: B, content: '{"title": "Example B"}' },
     { path: A, content: '{"title": "Example A"}' },
 ];
+
+// The examples, of which some could not be fetched
+export const examplesWithout = (...missing: string[]) => async (): Promise<Examples> => ({
+    files: EXAMPLES.filter(({ path }) => !missing.includes(path)),
+    missing,
+});
 
 export const useEmptyBrowser = (): void => {
     globalThis.indexedDB = new IDBFactory();
@@ -35,7 +42,7 @@ export const openTab = async (options: WorkspaceOptions & { storage?: Storage } 
     const { storage = fakeStorage(), ...rest } = options;
     const workspace = new Workspace({
         db: new WorkspaceDb(),
-        loadExamples: async () => ({ files: EXAMPLES, complete: true }),
+        loadExamples: examplesWithout(),
         readLegacyData: () => readLegacyData(() => storage),
         ...rest,
     });

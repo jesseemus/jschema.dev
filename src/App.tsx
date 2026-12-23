@@ -19,7 +19,7 @@ import {
   readZipJsonFiles, type ImportedFile,
 } from './utils/fileImport';
 import { createFiles, parseFile, type WorkspaceFile } from './workspace/fileStore';
-import { Workspace } from './workspace/workspace';
+import { Workspace, type ReplaceResult } from './workspace/workspace';
 
 const nodeTypes = {
   schemaNode: SchemaNode,
@@ -49,7 +49,7 @@ const confirmLeaveRemote = (remote: RemoteSchema | null): boolean =>
 function App() {
   const [workspace] = useState(() => new Workspace());
   const { store } = workspace;
-  const { files, paths, schemas, openTabs, activeFile, focusedFile } = useSyncExternalStore(store.subscribe, store.getState);
+  const { files, paths, schemas, openTabs, activeFile, focusedFile, missingExamples } = useSyncExternalStore(store.subscribe, store.getState);
   const saveProblem = useSyncExternalStore(workspace.subscribeProblem, workspace.getProblem);
   const [remoteSchema, setRemoteSchema] = useState<RemoteSchema | null>(null);
   const viewMode = remoteSchema || focusedFile !== null ? 'single' : 'multi';
@@ -445,14 +445,16 @@ function App() {
     store.move(oldPath, newPath);
   }, [store]);
 
+  const reportReplaced = (result: ReplaceResult) => {
+    if (result === 'done') showAllFiles();
+    else if (result === 'changed') alert('Your schemas changed while the others were loading, so they were not replaced. Try again if you still want to.');
+    else alert('The examples could not be loaded. Your schemas are unchanged.');
+  };
+
   const handleResetToExamples = async () => {
     setLoading(true);
     try {
-      if (await workspace.resetToExamples()) {
-        showAllFiles();
-      } else {
-        alert('The examples could not be loaded. Your schemas are unchanged.');
-      }
+      reportReplaced(await workspace.resetToExamples());
     } finally {
       setLoading(false);
     }
@@ -460,7 +462,7 @@ function App() {
 
   const handleLoadSaved = () => {
     if (!confirm('Discard the unsaved changes of this browser tab?')) return;
-    workspace.loadSaved().then(requestFit, () => alert('The saved schemas could not be loaded.'));
+    workspace.loadSaved().then(reportReplaced, () => alert('The saved schemas could not be loaded.'));
   };
 
   const handleOverwriteSaved = () => {
@@ -701,6 +703,8 @@ function App() {
       <SaveNotice
         problem={saveProblem}
         hasUserContent={workspace.hasUserContent()}
+        missingExampleCount={missingExamples.length}
+        lostFiles={workspace.lostFiles}
         onLoadSaved={handleLoadSaved}
         onOverwriteSaved={handleOverwriteSaved}
       />

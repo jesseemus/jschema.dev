@@ -17,8 +17,8 @@ const EXAMPLE_PATHS = [
 
 export interface Examples {
     files: ImportedFile[];
-    // False if some of them could not be loaded
-    complete: boolean;
+    // Paths of the ones that could not be loaded
+    missing: string[];
 }
 
 export const loadExamples = async (): Promise<Examples> => {
@@ -33,5 +33,6 @@ export const loadExamples = async (): Promise<Examples> => {
         })
     );
     const files = loaded.flat();
-    return { files, complete: files.length === EXAMPLE_PATHS.length };
+    const loadedPaths = new Set(files.map(file => file.path));
+    return { files, missing: EXAMPLE_PATHS.filter(path => !loadedPaths.has(path)) };
 };
