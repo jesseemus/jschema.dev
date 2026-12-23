@@ -29,7 +29,7 @@ export const readJsonFiles = (files: File[], folder: string = ''): Promise<Impor
     );
 
 export const readZipJsonFiles = async (file: File): Promise<ImportedFile[]> => {
-    const zip = await JSZip.loadAsync(file);
+    const zip = await JSZip.loadAsync(await file.arrayBuffer());
     // macOS adds a binary "__MACOSX/._name.json" entry next to every file
     const entries = zip.filter((path, entry) => !entry.dir && path.endsWith('.json') && !path.startsWith('__MACOSX/'));
     return Promise.all(
@@ -55,6 +55,13 @@ export const parseJsonFiles = (files: ImportedFile[]) => {
     return { parsed, failed };
 };
 
+// All files with their exact text
+export const createZip = (files: ReadonlyMap<string, { text: string }>): JSZip => {
+    const zip = new JSZip();
+    files.forEach(({ text }, path) => zip.file(path, text));
+    return zip;
+};
+
 const MAX_LISTED_FILES = 10;
 
 const listPaths = (paths: string[]): string => {
@@ -76,3 +83,10 @@ export const confirmReplace = (paths: string[]): boolean => {
     if (paths.length === 1) return confirm(`"${paths[0]}" already exists. Replace it?`);
     return confirm(`${paths.length} files already exist. Replace them?\n${listPaths(paths)}`);
 };
+
+export const confirmExport = (invalidPaths: string[]): boolean =>
+    invalidPaths.length === 0 ||
+    confirm(`These files are not valid JSON. They are exported as they are:\n${listPaths(invalidPaths)}\n\nExport anyway?`);
+
+export const confirmReplaceAll = (fileCount: number): boolean =>
+    confirm(`This replaces all the schemas you have now (${fileCount}), including your changes. This cannot be undone. Continue?`);

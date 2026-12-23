@@ -6,7 +6,7 @@ import { IoMdClose } from 'react-icons/io';
 interface SchemaTabProps {
   path: string;
   isActive: boolean;
-  isDirty: boolean;
+  isInvalid: boolean;
   onSelect: () => void;
   onClose: (e: React.MouseEvent) => void;
 }
@@ -14,7 +14,7 @@ interface SchemaTabProps {
 export const SchemaTab: React.FC<SchemaTabProps> = ({
   path,
   isActive,
-  isDirty,
+  isInvalid,
   onSelect,
   onClose,
 }) => {
@@ -28,7 +28,7 @@ export const SchemaTab: React.FC<SchemaTabProps> = ({
     >
       <span className="tab-icon"><FaFile /></span>
       <span className="tab-name">{fileName}</span>
-      {isDirty && <span className="dirty-indicator">●</span>}
+      {isInvalid && <span className="dirty-indicator" title="Not valid JSON. The graph shows the last valid version.">●</span>}
       <button
         className="tab-close"
         onClick={(e) => {
