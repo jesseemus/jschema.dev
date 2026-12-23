@@ -62,7 +62,10 @@ export const fetchSchemaList = async (baseUrl: string = DEFAULT_BASE_URL): Promi
 
 export const fetchAndResolveSchema = async (url: string): Promise<any> => {
     try {
-        const schema = await $RefParser.dereference(url);
+        const schema = await $RefParser.dereference(url, {
+            // Keep circular $refs as they are, so the result can be shown as JSON
+            dereference: { circular: 'ignore' },
+        });
         return schema;
     } catch (error: any) {
         console.error('Error resolving schema:', error);

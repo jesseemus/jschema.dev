@@ -4,6 +4,8 @@ import { CodeEditor } from './CodeEditor';
 import { FileExplorer } from './FileExplorer';
 import { SchemaTab } from './SchemaTab';
 import { editorStorage } from '../utils/editorStorage';
+import type { ImportedFile } from '../utils/fileImport';
+import { getJsonFileAtColumn } from '../utils/clickTarget';
 import './SchemaTab.css';
 import './MultiSchemaEditor.css';
 
@@ -12,7 +14,7 @@ interface JsonEditorProps {
     onChange: (value: string | undefined) => void;
     onPropertyClick?: (property: string) => void;
     schemasMap?: Map<string, any>;
-    onAddSchema?: (path: string, content: string) => void;
+    onAddFiles?: (files: ImportedFile[]) => void;
     onMoveFile?: (oldPath: string, newPath: string) => void;
     onDeleteFile?: (path: string) => void;
     onCopyFile?: (path: string) => void;
@@ -25,7 +27,7 @@ interface MultiSchemaEditorProps {
     schemasMap: Map<string, any>;
     onPropertyClick?: (property: string) => void;
     onSchemaChange?: (path: string, content: string) => void;
-    onAddSchema?: (path: string, content: string) => void;
+    onAddFiles?: (files: ImportedFile[]) => void;
     onMoveFile?: (oldPath: string, newPath: string) => void;
     onDeleteFile?: (path: string) => void;
     onCopyFile?: (path: string) => void;
@@ -112,7 +114,7 @@ export const JsonEditor: React.FC<JsonEditorProps> = ({
     onChange, 
     onPropertyClick,
     schemasMap,
-    onAddSchema,
+    onAddFiles,
     onMoveFile,
     onDeleteFile,
     onCopyFile,
@@ -224,9 +226,9 @@ export const JsonEditor: React.FC<JsonEditorProps> = ({
                     if (model) {
                         const lineContent = model.getLineContent(position.lineNumber);
                         
-                        const jsonMatch = lineContent.match(/([a-zA-Z0-9._-]+\.json)/);
-                        if (jsonMatch) {
-                            onPropertyClick(jsonMatch[1]);
+                        const jsonFile = getJsonFileAtColumn(lineContent, position.column);
+                        if (jsonFile) {
+                            onPropertyClick(jsonFile);
                             return;
                         }
                         
@@ -240,7 +242,7 @@ export const JsonEditor: React.FC<JsonEditorProps> = ({
         }
     };
 
-    const showExplorer = (schemasMap && schemasMap.size > 0) || onAddSchema;
+    const showExplorer = (schemasMap && schemasMap.size > 0) || onAddFiles;
     const canSwitchToMulti = schemasMap && schemasMap.size >= 1 && onSwitchToMultiMode;
 
     return (
@@ -255,7 +257,7 @@ export const JsonEditor: React.FC<JsonEditorProps> = ({
                         activeFile={activeFile}
                         openTabs={openTabs}
                         onFileSelect={handleFileSelect}
-                        onAddFile={onAddSchema}
+                        onAddFiles={onAddFiles}
                         onMoveFile={onMoveFile}
                         onDeleteFile={onDeleteFile}
                         onCopyFile={onCopyFile}
@@ -298,7 +300,7 @@ export const MultiSchemaEditor: React.FC<MultiSchemaEditorProps> = ({
     schemasMap,
     onPropertyClick,
     onSchemaChange,
-    onAddSchema,
+    onAddFiles,
     onMoveFile,
     onDeleteFile,
     onCopyFile,
@@ -404,6 +406,9 @@ export const MultiSchemaEditor: React.FC<MultiSchemaEditorProps> = ({
             setActiveFile(savedState.activeFile);
         } else if (validTabs.length > 0) {
             setActiveFile(validTabs[0]);
+        } else {
+            // The open file was deleted or moved: don't leave an editor that would recreate it
+            setActiveFile(prev => (prev && schemasMap.has(prev) ? prev : null));
         }
         
         // Load edited content
@@ -481,7 +486,7 @@ export const MultiSchemaEditor: React.FC<MultiSchemaEditorProps> = ({
         }
         
         const originalSchema = schemasMap.get(activeFile);
-        if (originalSchema) {
+        if (originalSchema !== undefined) {
             return typeof originalSchema === 'string' 
                 ? originalSchema 
                 : JSON.stringify(originalSchema, null, 2);
@@ -520,9 +525,9 @@ export const MultiSchemaEditor: React.FC<MultiSchemaEditorProps> = ({
                     if (model) {
                         const lineContent = model.getLineContent(position.lineNumber);
                         
-                        const jsonMatch = lineContent.match(/([a-zA-Z0-9._-]+\.json)/);
-                        if (jsonMatch) {
-                            onPropertyClick(jsonMatch[1]);
+                        const jsonFile = getJsonFileAtColumn(lineContent, position.column);
+                        if (jsonFile) {
+                            onPropertyClick(jsonFile);
                             return;
                         }
                         
@@ -549,7 +554,7 @@ export const MultiSchemaEditor: React.FC<MultiSchemaEditorProps> = ({
                     activeFile={activeFile}
                     openTabs={openTabs}
                     onFileSelect={handleFileSelect}
-                    onAddFile={onAddSchema}
+                    onAddFiles={onAddFiles}
                     onMoveFile={onMoveFile}
                     onDeleteFile={onDeleteFile}
                     onCopyFile={onCopyFile}

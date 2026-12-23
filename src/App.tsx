@@ -13,8 +13,9 @@ import JSZip from 'jszip';
 import './App.css';
 import { schemaToGraph, layoutGraph } from './utils/graphUtils';
 import { fetchSchemaList, fetchRawSchema, fetchAndResolveSchema, type SchemaFile } from './utils/schemaLoader';
-import { extractSchemaReferences, createSchemaGraph, type SchemaRelationship } from './utils/schemaRelationships';
+import { extractSchemaReferences, extractAllReferences, createSchemaGraph, type SchemaRelationship } from './utils/schemaRelationships';
 import { editorStorage } from './utils/editorStorage';
+import { readJsonFiles, readZipJsonFiles, parseJsonFiles, alertFailedFiles, confirmReplace, type ImportedFile } from './utils/fileImport';
 
 // Debounce helper
 function debounce<T extends (...args: any[]) => any>(fn: T, delay: number): T {
@@ -54,6 +55,8 @@ function App() {
   const [showUrlInput, setShowUrlInput] = useState(false);
   const [baseUrl, setBaseUrl] = useState('');
   const [schemasMap, setSchemasMap] = useState<Map<string, any>>(new Map());
+  // Latest map, for handlers that run after an await or a debounce delay
+  const schemasMapRef = useRef(schemasMap);
   const [autoLoadedFromUrl, setAutoLoadedFromUrl] = useState(false);
   const [allRelationships, setAllRelationships] = useState<SchemaRelationship[]>([]);
   const [expandedNodes, setExpandedNodes] = useState<Set<string>>(new Set());
@@ -62,6 +65,8 @@ function App() {
   const [isEditorMinimized, setIsEditorMinimized] = useState(window.innerWidth <= 768);
   const [viewMode, setViewMode] = useState<'single' | 'multi'>('multi');
   const [selectedSchemaPath, setSelectedSchemaPath] = useState<string | null>(null);
+  // File shown in the single-mode editor, null if its content doesn't come from schemasMap
+  const [singleSchemaPath, setSingleSchemaPath] = useState<string | null>(null);
   const reactFlowInstance = useRef<ReactFlowInstance | null>(null);
   const [isDraggingOver, setIsDraggingOver] = useState(false);
   const dragCounterRef = useRef(0);
@@ -71,6 +76,7 @@ function App() {
   type NavigationState = {
     label: string;
     schema: string;
+    singleSchemaPath: string | null;
     nodes: Node[];
     edges: any[];
     viewMode: 'single' | 'multi';
@@ -150,35 +156,38 @@ function App() {
     }
   }, [isResizingPane, handlePaneResizeMove, handlePaneResizeEnd]);
 
+  useEffect(() => {
+    schemasMapRef.current = schemasMap;
+  }, [schemasMap]);
+
+  // Store a new set of schemas, then rebuild all relationships and the graph from it
+  const applySchemas = useCallback(async (newMap: Map<string, unknown>) => {
+    const allRefs = extractAllReferences(newMap);
+    schemasMapRef.current = newMap;
+    setSchemasMap(newMap);
+    setAllRelationships(allRefs);
+
+    const { nodes: rawNodes, edges: rawEdges } = createSchemaGraph(newMap, allRefs, expandedNodes);
+    const { nodes: layoutedNodes, edges: layoutedEdges } = await layoutGraph(rawNodes, rawEdges);
+    setNodes(layoutedNodes);
+    setEdges(layoutedEdges);
+    return allRefs;
+  }, [expandedNodes, setNodes, setEdges]);
+
   // Debounced schema change handler for multi-mode editor
   const handleMultiSchemaChange = useCallback((path: string, content: string) => {
+    // The file may have been deleted or moved during the debounce delay
+    if (!schemasMapRef.current.has(path)) return;
+
+    let parsed: unknown;
     try {
-      const parsed = JSON.parse(content);
-      setSchemasMap((prevMap) => {
-        const newMap = new Map(prevMap);
-        newMap.set(path, parsed);
-        
-        // Re-extract relationships and update graph
-        const allRefs: SchemaRelationship[] = [];
-        newMap.forEach((schemaData, schemaName) => {
-          const refs = extractSchemaReferences(schemaData, schemaName);
-          allRefs.push(...refs);
-        });
-        setAllRelationships(allRefs);
-        
-        // Update the graph
-        const { nodes: rawNodes, edges: rawEdges } = createSchemaGraph(newMap, allRefs, expandedNodes);
-        layoutGraph(rawNodes, rawEdges).then(({ nodes: layoutedNodes, edges: layoutedEdges }) => {
-          setNodes(layoutedNodes);
-          setEdges(layoutedEdges);
-        });
-        
-        return newMap;
-      });
-    } catch (e) {
+      parsed = JSON.parse(content);
+    } catch {
       // Invalid JSON, don't update
+      return;
     }
-  }, [expandedNodes, setNodes, setEdges]);
+    applySchemas(new Map(schemasMapRef.current).set(path, parsed));
+  }, [applySchemas]);
 
   const debouncedMultiSchemaChange = useMemo(
     () => debounce(handleMultiSchemaChange, 500),
@@ -375,6 +384,7 @@ function App() {
         console.log('Not a list URL, trying as direct schema');
         const resolved = await fetchAndResolveSchema(baseUrl);
         setSchema(JSON.stringify(resolved, null, 2));
+        setSingleSchemaPath(null);
         setViewMode('single');
       }
     } catch (e: any) {
@@ -391,6 +401,7 @@ function App() {
     try {
       const resolved = await fetchAndResolveSchema(url);
       setSchema(JSON.stringify(resolved, null, 2));
+      setSingleSchemaPath(null);
       setViewMode('single');
     } catch (e: any) {
       const message = e?.message || 'Failed to load/resolve schema';
@@ -555,6 +566,7 @@ function App() {
 
     if (node.data.schemaData) {
       setSchema(JSON.stringify(node.data.schemaData, null, 2));
+      setSingleSchemaPath(node.data.schemaName);
       console.log('After setting schema, viewMode should still be:', viewMode);
     }
 
@@ -583,6 +595,7 @@ function App() {
       const summary = `// Loaded ${schemasMap.size} schemas\n// Found ${allRelationships.length} $ref relationships\n\n` +
         `Schemas:\n${Array.from(schemasMap.keys()).map(name => `- ${name}`).join('\n')}`;
       setSchema(summary);
+      setSingleSchemaPath(null);
     }
   }, [schemasMap, allRelationships]);
 
@@ -595,6 +608,7 @@ function App() {
     const currentState: NavigationState = {
       label: navigationHistory.length === 0 ? 'Root' : selectedNode.data.label || selectedNode.id,
       schema,
+      singleSchemaPath,
       nodes,
       edges,
       viewMode,
@@ -607,6 +621,7 @@ function App() {
     const schemaData = selectedNode.data.schemaData;
     const schemaStr = JSON.stringify(schemaData, null, 2);
     setSchema(schemaStr);
+    setSingleSchemaPath(selectedNode.data.schemaName);
 
     try {
       const { nodes: rawNodes, edges: rawEdges } = schemaToGraph(schemaData);
@@ -625,7 +640,7 @@ function App() {
     } catch (e) {
       console.error('Failed to generate graph for drilled-down schema:', e);
     }
-  }, [selectedNodeId, nodes, schema, edges, viewMode, navigationHistory, schemasMap, allRelationships]);
+  }, [selectedNodeId, nodes, schema, singleSchemaPath, edges, viewMode, navigationHistory, schemasMap, allRelationships]);
 
   const handleNavigateBack = useCallback(async (index: number) => {
     if (index < 0 || index >= navigationHistory.length) return;
@@ -633,6 +648,7 @@ function App() {
     const targetState = navigationHistory[index];
 
     setSchema(targetState.schema);
+    setSingleSchemaPath(targetState.singleSchemaPath);
     setNodes(targetState.nodes);
     setEdges(targetState.edges);
     setViewMode(targetState.viewMode);
@@ -662,14 +678,20 @@ function App() {
 
   const handleMoveFile = useCallback((oldPath: string, newPath: string) => {
     const schemaData = schemasMap.get(oldPath);
-    if (!schemaData) return;
+    if (schemaData === undefined) return;
+    if (schemasMap.has(newPath) && !confirmReplace([newPath])) return;
     
     const newMap = new Map(schemasMap);
     newMap.delete(oldPath);
     newMap.set(newPath, schemaData);
     setSchemasMap(newMap);
+    setSingleSchemaPath(prev => {
+      if (prev === oldPath) return newPath;
+      return prev === newPath ? null : prev;
+    });
     
     // Update editorStorage
+    editorStorage.removeEditedContent(newPath);
     const editedContent = editorStorage.loadAllEditedContent();
     if (editedContent[oldPath]) {
       editorStorage.saveEditedContent(newPath, editedContent[oldPath]);
@@ -714,6 +736,7 @@ function App() {
     }
     
     setSchemasMap(newMap);
+    setSingleSchemaPath(prev => (prev && newMap.has(prev) ? prev : null));
     
     // Re-extract relationships and update graph
     const allRefs: SchemaRelationship[] = [];
@@ -776,6 +799,7 @@ function App() {
   const handleClearAll = useCallback(() => {
     // Clear all schemas
     setSchemasMap(new Map());
+    setSingleSchemaPath(null);
     
     // Clear all edited content from storage
     schemasMap.forEach((_, path) => {
@@ -811,38 +835,54 @@ function App() {
     URL.revokeObjectURL(url);
   }, [schemasMap]);
 
+  // Add files to the current schemas, asking before existing ones are replaced. Returns the files that were added.
+  const handleAddFiles = useCallback(async (files: ImportedFile[]): Promise<ImportedFile[]> => {
+    const { parsed, failed } = parseJsonFiles(files);
+    alertFailedFiles(failed);
+
+    const newMap = new Map<string, unknown>(schemasMapRef.current);
+    const newFiles: typeof parsed = [];
+    const existingFiles: typeof parsed = [];
+    parsed.forEach(file => {
+      if (newMap.has(file.path)) {
+        existingFiles.push(file);
+      } else {
+        newMap.set(file.path, file.schema);
+        newFiles.push(file);
+      }
+    });
+
+    const added = [...newFiles];
+    if (existingFiles.length > 0 && confirmReplace(existingFiles.map(file => file.path))) {
+      existingFiles.forEach(file => {
+        newMap.set(file.path, file.schema);
+        // Otherwise the editor would keep showing the edits of the replaced file
+        editorStorage.removeEditedContent(file.path);
+      });
+      added.push(...existingFiles);
+      setSingleSchemaPath(prev => (existingFiles.some(file => file.path === prev) ? null : prev));
+    }
+
+    if (added.length > 0) await applySchemas(newMap);
+    return added;
+  }, [applySchemas]);
+
   const handleImportSchemas = useCallback(async (event: React.ChangeEvent<HTMLInputElement>) => {
     const file = event.target.files?.[0];
     if (!file) return;
     
     setLoading(true);
     try {
-      const zip = await JSZip.loadAsync(file);
-      const newSchemasMap = new Map<string, any>();
-      const allRefs: SchemaRelationship[] = [];
+      const { parsed, failed } = parseJsonFiles(await readZipJsonFiles(file));
+      alertFailedFiles(failed);
       
-      const filePromises: Promise<void>[] = [];
-      zip.forEach((relativePath, zipEntry) => {
-        if (!zipEntry.dir && relativePath.endsWith('.json')) {
-          filePromises.push(
-            zipEntry.async('string').then((content) => {
-              try {
-                const parsed = JSON.parse(content);
-                newSchemasMap.set(relativePath, parsed);
-              } catch (e) {
-                console.error(`Failed to parse ${relativePath}:`, e);
-              }
-            })
-          );
-        }
-      });
-      
-      await Promise.all(filePromises);
-      
-      if (newSchemasMap.size === 0) {
+      if (parsed.length === 0) {
         alert('No valid JSON schema files found in the ZIP');
         return;
       }
+      
+      const newSchemasMap = new Map<string, unknown>(parsed.map(({ path, schema }) => [path, schema]));
+      const allRefs: SchemaRelationship[] = [];
       
       // Extract relationships
       newSchemasMap.forEach((schemaData, schemaName) => {
@@ -916,66 +956,24 @@ function App() {
 
     setLoading(true);
     try {
-      const newSchemasMap = new Map(schemasMap);
-      const allRefs: SchemaRelationship[] = [...allRelationships];
-      let addedCount = 0;
+      const importedFiles: ImportedFile[] = [];
 
       for (const file of files) {
         if (file.name.endsWith('.zip')) {
           try {
-            const zip = await JSZip.loadAsync(file);
-            const filePromises: Promise<void>[] = [];
-            
-            zip.forEach((relativePath, zipEntry) => {
-              if (!zipEntry.dir && relativePath.endsWith('.json')) {
-                filePromises.push(
-                  zipEntry.async('string').then((content) => {
-                    try {
-                      const parsed = JSON.parse(content);
-                      newSchemasMap.set(relativePath, parsed);
-                      const refs = extractSchemaReferences(parsed, relativePath);
-                      allRefs.push(...refs);
-                      addedCount++;
-                    } catch (e) {
-                      console.error(`Failed to parse ${relativePath}:`, e);
-                    }
-                  })
-                );
-              }
-            });
-            
-            await Promise.all(filePromises);
+            importedFiles.push(...await readZipJsonFiles(file));
           } catch (e) {
             console.error(`Failed to process ZIP ${file.name}:`, e);
             alert(`Failed to process ZIP file: ${file.name}`);
           }
         }
-        else if (file.name.endsWith('.json')) {
-          try {
-            const content = await file.text();
-            const parsed = JSON.parse(content);
-            
-            const path = file.name;
-            newSchemasMap.set(path, parsed);
-            const refs = extractSchemaReferences(parsed, path);
-            allRefs.push(...refs);
-            addedCount++;
-          } catch (e) {
-            console.error(`Failed to parse ${file.name}:`, e);
-            alert(`Failed to parse JSON file: ${file.name}. Make sure it's valid JSON.`);
-          }
-        }
       }
+      importedFiles.push(...await readJsonFiles(files));
 
+      const addedCount = (await handleAddFiles(importedFiles)).length;
       if (addedCount > 0) {
-        setSchemasMap(newSchemasMap);
-        setAllRelationships(allRefs);
-        
-        const { nodes: rawNodes, edges: rawEdges } = createSchemaGraph(newSchemasMap, allRefs, expandedNodes);
-        const { nodes: layoutedNodes, edges: layoutedEdges } = await layoutGraph(rawNodes, rawEdges);
-        setNodes(layoutedNodes);
-        setEdges(layoutedEdges);
-        
+        const newSchemasMap = schemasMapRef.current;
+        const allRefs = extractAllReferences(newSchemasMap);
         const summary = `// Loaded ${newSchemasMap.size} schemas (${addedCount} new)\n// Found ${allRefs.length} $ref relationships\n\n` +
           `Schemas:\n${Array.from(newSchemasMap.keys()).map(name => `- ${name}`).join('\n')}`;
         setSchema(summary);
@@ -996,7 +994,7 @@ function App() {
     } finally {
       setLoading(false);
     }
-  }, [schemasMap, allRelationships, expandedNodes, viewMode, setNodes, setEdges]);
+  }, [handleAddFiles, viewMode]);
 
   return (
     <div 
@@ -1110,22 +1108,7 @@ function App() {
                 schemasMap={schemasMap} 
                 onPropertyClick={handleEditorClick}
                 onSchemaChange={debouncedMultiSchemaChange}
-                onAddSchema={(path, content) => {
-                  const parsed = JSON.parse(content);
-                  const newMap = new Map(schemasMap);
-                  newMap.set(path, parsed);
-                  setSchemasMap(newMap);
-                  
-                  const refs = extractSchemaReferences(parsed, path);
-                  const allRefs = [...allRelationships, ...refs];
-                  setAllRelationships(allRefs);
-                  
-                  const { nodes: rawNodes, edges: rawEdges } = createSchemaGraph(newMap, allRefs, expandedNodes);
-                  layoutGraph(rawNodes, rawEdges).then(({ nodes: layoutedNodes, edges: layoutedEdges }) => {
-                    setNodes(layoutedNodes);
-                    setEdges(layoutedEdges);
-                  });
-                }}
+                onAddFiles={handleAddFiles}
                 onMoveFile={handleMoveFile}
                 onDeleteFile={handleDeleteFile}
                 onCopyFile={handleCopyFile}
@@ -1144,23 +1127,9 @@ function App() {
                 onChange={handleEditorChange} 
                 onPropertyClick={handleEditorClick}
                 schemasMap={schemasMap}
-                onAddSchema={(path, content) => {
-                  const parsed = JSON.parse(content);
-                  const newMap = new Map(schemasMap);
-                  newMap.set(path, parsed);
-                  setSchemasMap(newMap);
-                  
-                  const refs = extractSchemaReferences(parsed, path);
-                  const allRefs = [...allRelationships, ...refs];
-                  setAllRelationships(allRefs);
-                  
-                  const { nodes: rawNodes, edges: rawEdges } = createSchemaGraph(newMap, allRefs, expandedNodes);
-                  layoutGraph(rawNodes, rawEdges).then(({ nodes: layoutedNodes, edges: layoutedEdges }) => {
-                    setNodes(layoutedNodes);
-                    setEdges(layoutedEdges);
-                  });
-                  
-                  editorStorage.saveEditedContent(path, content);
+                onAddFiles={async (files) => {
+                  const added = await handleAddFiles(files);
+                  added.forEach(({ path, content }) => editorStorage.saveEditedContent(path, content));
                 }}
                 onMoveFile={handleMoveFile}
                 onDeleteFile={handleDeleteFile}
@@ -1168,19 +1137,18 @@ function App() {
                 onClearAll={handleClearAll}
                 onDragStateReset={resetDragState}
                 onSwitchToMultiMode={() => {
-                  // First, sync current schema content back to schemasMap
-                  // The 'example.schema.json' is the default file, or find the first entry
+                  // First, sync edits of the open schema back to the file it came from (none if loaded by URL)
                   const updatedMap = new Map(schemasMap);
-                  try {
-                    const parsed = JSON.parse(schema);
-                    // Update the first schema entry (usually example.schema.json) with current content
-                    const firstKey = Array.from(schemasMap.keys())[0];
-                    if (firstKey) {
-                      updatedMap.set(firstKey, parsed);
-                      editorStorage.saveEditedContent(firstKey, schema);
+                  if (singleSchemaPath && schemasMap.has(singleSchemaPath)) {
+                    try {
+                      const parsed = JSON.parse(schema);
+                      if (JSON.stringify(parsed) !== JSON.stringify(schemasMap.get(singleSchemaPath))) {
+                        updatedMap.set(singleSchemaPath, parsed);
+                        editorStorage.saveEditedContent(singleSchemaPath, schema);
+                      }
+                    } catch {
+                      // If current schema isn't valid JSON (e.g., it's a summary), skip sync
                     }
-                  } catch (e) {
-                    // If current schema isn't valid JSON (e.g., it's a summary), skip sync
                   }
                   
                   // Generate relationships and switch to multi-mode

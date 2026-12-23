@@ -1,4 +1,5 @@
 import type { Node, Edge } from 'reactflow';
+import { formatType, isObject } from './schemaValues';
 
 export interface SchemaRelationship {
     from: string;
@@ -69,6 +70,9 @@ export const extractSchemaReferences = (schema: any, schemaName: string): Schema
     return refs;
 };
 
+export const extractAllReferences = (schemas: Map<string, unknown>): SchemaRelationship[] =>
+    Array.from(schemas).flatMap(([name, schema]) => extractSchemaReferences(schema, name));
+
 const extractEntityType = (schemaPath: string): string => {
     const withoutExtension = schemaPath.replace(/\.schema\.json$/, '');
 
@@ -94,17 +98,16 @@ export const createSchemaGraph = (
     const nodeIds = new Set<string>();
 
     schemas.forEach((schema, name) => {
-        const title = schema.title || schema.$id || name;
+        const schemaObject = isObject(schema) ? schema : {};
+        const title = [schemaObject.title, schemaObject.$id].find(value => value && typeof value === 'string') || name;
         const isRoot = !relationships.some(r => r.to === name);
         const isExpanded = expandedNodes.has(name);
         const entityType = extractEntityType(name);
 
         const properties: string[] = [];
-        if (schema.properties) {
-            Object.keys(schema.properties).forEach(key => {
-                const prop = schema.properties[key];
-                const type = prop.type || 'any';
-                properties.push(`${key}: ${type}`);
+        if (isObject(schemaObject.properties)) {
+            Object.entries(schemaObject.properties).forEach(([key, prop]) => {
+                properties.push(`${key}: ${formatType(isObject(prop) ? prop.type : undefined, 'any')}`);
             });
         }
 
