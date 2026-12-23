@@ -1,44 +1,53 @@
-import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
 import type { OnMount } from '@monaco-editor/react';
 import { CodeEditor } from './CodeEditor';
 import { FileExplorer } from './FileExplorer';
 import { SchemaTab } from './SchemaTab';
-import { editorStorage } from '../utils/editorStorage';
 import type { ImportedFile } from '../utils/fileImport';
+import type { Files } from '../workspace/fileStore';
 import { getJsonFileAtColumn } from '../utils/clickTarget';
 import './SchemaTab.css';
 import './MultiSchemaEditor.css';
 
 interface JsonEditorProps {
+    // Identifies the text being edited. The undo history ends where it changes.
+    documentId: string;
     value: string;
-    onChange: (value: string | undefined) => void;
+    readOnly?: boolean;
+    onChange: (value: string) => void;
     onPropertyClick?: (property: string) => void;
-    schemasMap?: Map<string, any>;
+    paths: readonly string[];
     onAddFiles?: (files: ImportedFile[]) => void;
     onMoveFile?: (oldPath: string, newPath: string) => void;
     onDeleteFile?: (path: string) => void;
     onCopyFile?: (path: string) => void;
     onClearAll?: () => void;
+    onResetToExamples?: () => void;
     onSwitchToMultiMode?: () => void;
     onDragStateReset?: () => void;
 }
 
 interface MultiSchemaEditorProps {
-    schemasMap: Map<string, any>;
+    files: Files;
+    paths: readonly string[];
+    openTabs: readonly string[];
+    activeFile: string | null;
+    onOpenFile: (path: string) => void;
+    onCloseFile: (path: string) => void;
     onPropertyClick?: (property: string) => void;
-    onSchemaChange?: (path: string, content: string) => void;
+    onSchemaChange: (path: string, content: string) => void;
     onAddFiles?: (files: ImportedFile[]) => void;
     onMoveFile?: (oldPath: string, newPath: string) => void;
     onDeleteFile?: (path: string) => void;
     onCopyFile?: (path: string) => void;
     onClearAll?: () => void;
-    selectedSchemaPath?: string | null;
+    onResetToExamples?: () => void;
     onFileSelect?: (path: string) => void;
     onDragStateReset?: () => void;
 }
 
 // Helper to register $ref autocomplete
-const registerRefAutocomplete = (monaco: any, schemasMap: Map<string, any>) => {
+const registerRefAutocomplete = (monaco: any, paths: readonly string[]) => {
     return monaco.languages.registerCompletionItemProvider('json', {
         triggerCharacters: ['"', ':', ' ', '/'],
         provideCompletionItems: (model: any, position: any) => {
@@ -52,7 +61,7 @@ const registerRefAutocomplete = (monaco: any, schemasMap: Map<string, any>) => {
                 const existingValue = refValueMatch[1] || '';
                 const quotePos = textUntilPosition.lastIndexOf('"');
                 
-                const suggestions = Array.from(schemasMap.keys())
+                const suggestions = paths
                     .filter(path => path.toLowerCase().includes(existingValue.toLowerCase()))
                     .map(path => ({
                         label: path,
@@ -82,7 +91,7 @@ const registerRefAutocomplete = (monaco: any, schemasMap: Map<string, any>) => {
                 if (position.column - 1 > valueQuoteStart && position.column - 1 <= valueQuoteEnd) {
                     const existingValue = lineContent.substring(valueQuoteStart + 1, position.column - 1);
                     
-                    const suggestions = Array.from(schemasMap.keys())
+                    const suggestions = paths
                         .filter(path => path.toLowerCase().includes(existingValue.toLowerCase()))
                         .map(path => ({
                             label: path,
@@ -110,15 +119,18 @@ const registerRefAutocomplete = (monaco: any, schemasMap: Map<string, any>) => {
 
 // Single-file editor component with optional file explorer
 export const JsonEditor: React.FC<JsonEditorProps> = ({ 
+    documentId,
     value, 
+    readOnly,
     onChange, 
     onPropertyClick,
-    schemasMap,
+    paths,
     onAddFiles,
     onMoveFile,
     onDeleteFile,
     onCopyFile,
     onClearAll,
+    onResetToExamples,
     onSwitchToMultiMode,
     onDragStateReset
 }) => {
@@ -174,16 +186,16 @@ export const JsonEditor: React.FC<JsonEditorProps> = ({
         }
     }, [isResizing, handleResizeMove, handleResizeEnd]);
 
-    // Re-register autocomplete when schemasMap changes
+    // Re-register autocomplete when the files change
     useEffect(() => {
-        if (monacoInstance && schemasMap && schemasMap.size > 0) {
+        if (monacoInstance && paths.length > 0) {
             // Dispose old provider first
             if (completionDisposableRef.current) {
                 completionDisposableRef.current.dispose();
                 completionDisposableRef.current = null;
             }
-            // Register new provider with updated schemasMap
-            completionDisposableRef.current = registerRefAutocomplete(monacoInstance, schemasMap);
+            // Register new provider with updated paths
+            completionDisposableRef.current = registerRefAutocomplete(monacoInstance, paths);
         }
         
         // Cleanup on unmount or when dependencies change
@@ -193,7 +205,7 @@ export const JsonEditor: React.FC<JsonEditorProps> = ({
                 completionDisposableRef.current = null;
             }
         };
-    }, [monacoInstance, schemasMap]);
+    }, [monacoInstance, paths]);
 
     const handleFileSelect = useCallback((path: string) => {
         // In single mode, clicking a file just navigates to it visually
@@ -242,8 +254,8 @@ export const JsonEditor: React.FC<JsonEditorProps> = ({
         }
     };
 
-    const showExplorer = (schemasMap && schemasMap.size > 0) || onAddFiles;
-    const canSwitchToMulti = schemasMap && schemasMap.size >= 1 && onSwitchToMultiMode;
+    const showExplorer = paths.length > 0 || onAddFiles;
+    const canSwitchToMulti = paths.length > 0 && onSwitchToMultiMode;
 
     return (
         <div ref={containerRef} className={`json-editor-container ${isMaximized ? 'maximized' : ''} ${isResizing ? 'resizing' : ''}`}>
@@ -253,7 +265,7 @@ export const JsonEditor: React.FC<JsonEditorProps> = ({
                     style={isMaximized ? { width: `${explorerWidth}px` } : { height: `${explorerHeight}px` }}
                 >
                     <FileExplorer
-                        schemasMap={schemasMap || new Map()}
+                        paths={paths}
                         activeFile={activeFile}
                         openTabs={openTabs}
                         onFileSelect={handleFileSelect}
@@ -262,6 +274,7 @@ export const JsonEditor: React.FC<JsonEditorProps> = ({
                         onDeleteFile={onDeleteFile}
                         onCopyFile={onCopyFile}
                         onClearAll={onClearAll}
+                        onResetToExamples={onResetToExamples}
                         isMaximized={isMaximized}
                         onToggleMaximize={() => setIsMaximized(!isMaximized)}
                         onSwitchToMultiMode={canSwitchToMulti ? onSwitchToMultiMode : undefined}
@@ -277,12 +290,14 @@ export const JsonEditor: React.FC<JsonEditorProps> = ({
             )}
             <div className="editor-section">
                 <CodeEditor
+                    key={documentId}
                     height="100%"
                     defaultLanguage="json"
                     value={value}
-                    onChange={onChange}
+                    onChange={text => text !== undefined && onChange(text)}
                     theme="vs-dark"
                     options={{
+                        readOnly,
                         minimap: { enabled: false },
                         fontSize: 14,
                         scrollBeyondLastLine: false,
@@ -297,7 +312,12 @@ export const JsonEditor: React.FC<JsonEditorProps> = ({
 
 // Multi-schema editor with file explorer and tabs
 export const MultiSchemaEditor: React.FC<MultiSchemaEditorProps> = ({
-    schemasMap,
+    files,
+    paths,
+    openTabs,
+    activeFile,
+    onOpenFile,
+    onCloseFile,
     onPropertyClick,
     onSchemaChange,
     onAddFiles,
@@ -305,13 +325,10 @@ export const MultiSchemaEditor: React.FC<MultiSchemaEditorProps> = ({
     onDeleteFile,
     onCopyFile,
     onClearAll,
-    selectedSchemaPath,
+    onResetToExamples,
     onFileSelect: onFileSelectProp,
     onDragStateReset,
 }) => {
-    const [openTabs, setOpenTabs] = useState<string[]>([]);
-    const [activeFile, setActiveFile] = useState<string | null>(null);
-    const [editedContent, setEditedContent] = useState<Record<string, string>>({});
     const [isMaximized, setIsMaximized] = useState(false);
     const [monacoInstance, setMonacoInstance] = useState<any>(null);
     const completionDisposableRef = React.useRef<any>(null);
@@ -319,16 +336,16 @@ export const MultiSchemaEditor: React.FC<MultiSchemaEditorProps> = ({
     const [explorerHeight, setExplorerHeight] = useState(140);
     const [isResizing, setIsResizing] = useState(false);
     
-    // Re-register autocomplete when schemasMap changes
+    // Re-register autocomplete when the files change
     useEffect(() => {
-        if (monacoInstance && schemasMap.size > 0) {
+        if (monacoInstance && paths.length > 0) {
             // Dispose old provider first
             if (completionDisposableRef.current) {
                 completionDisposableRef.current.dispose();
                 completionDisposableRef.current = null;
             }
-            // Register new provider with updated schemasMap
-            completionDisposableRef.current = registerRefAutocomplete(monacoInstance, schemasMap);
+            // Register new provider with updated paths
+            completionDisposableRef.current = registerRefAutocomplete(monacoInstance, paths);
         }
         
         // Cleanup on unmount or when dependencies change
@@ -338,7 +355,7 @@ export const MultiSchemaEditor: React.FC<MultiSchemaEditorProps> = ({
                 completionDisposableRef.current = null;
             }
         };
-    }, [monacoInstance, schemasMap]);
+    }, [monacoInstance, paths]);
 
     // Resize handlers
     const containerRef = useRef<HTMLDivElement>(null);
@@ -383,52 +400,8 @@ export const MultiSchemaEditor: React.FC<MultiSchemaEditorProps> = ({
         }
     }, [isResizing, handleResizeMove, handleResizeEnd]);
 
-    // Open file when selectedSchemaPath changes (from node click)
-    useEffect(() => {
-        if (selectedSchemaPath && schemasMap.has(selectedSchemaPath)) {
-            if (!openTabs.includes(selectedSchemaPath)) {
-                setOpenTabs(prev => [...prev, selectedSchemaPath]);
-            }
-            setActiveFile(selectedSchemaPath);
-        }
-    }, [selectedSchemaPath, schemasMap]);
-
-    // Load persisted state on mount
-    useEffect(() => {
-        const savedState = editorStorage.loadFullState();
-        
-        // Filter tabs to only include files that exist in schemasMap
-        const validTabs = savedState.openTabs.filter(tab => schemasMap.has(tab));
-        setOpenTabs(validTabs);
-        
-        // Set active file if it exists
-        if (savedState.activeFile && schemasMap.has(savedState.activeFile)) {
-            setActiveFile(savedState.activeFile);
-        } else if (validTabs.length > 0) {
-            setActiveFile(validTabs[0]);
-        } else {
-            // The open file was deleted or moved: don't leave an editor that would recreate it
-            setActiveFile(prev => (prev && schemasMap.has(prev) ? prev : null));
-        }
-        
-        // Load edited content
-        setEditedContent(savedState.editedContent);
-    }, [schemasMap]);
-
-    // Persist state when it changes
-    useEffect(() => {
-        editorStorage.saveOpenTabs(openTabs);
-    }, [openTabs]);
-
-    useEffect(() => {
-        editorStorage.saveActiveFile(activeFile);
-    }, [activeFile]);
-
     const handleFileSelect = useCallback((path: string) => {
-        if (!openTabs.includes(path)) {
-            setOpenTabs(prev => [...prev, path]);
-        }
-        setActiveFile(path);
+        onOpenFile(path);
         
         // Trigger zoom to node in visualizer
         if (onFileSelectProp) {
@@ -437,76 +410,7 @@ export const MultiSchemaEditor: React.FC<MultiSchemaEditorProps> = ({
             const fileName = path.split('/').pop() || path;
             onPropertyClick(fileName);
         }
-    }, [openTabs, onFileSelectProp, onPropertyClick]);
-
-    const handleTabSelect = useCallback((path: string) => {
-        setActiveFile(path);
-    }, []);
-
-    const handleTabClose = useCallback((e: React.MouseEvent, path: string) => {
-        e.stopPropagation();
-        
-        const newTabs = openTabs.filter(tab => tab !== path);
-        setOpenTabs(newTabs);
-        
-        if (activeFile === path) {
-            const closedIndex = openTabs.indexOf(path);
-            if (newTabs.length > 0) {
-                const newActiveIndex = Math.min(closedIndex, newTabs.length - 1);
-                setActiveFile(newTabs[newActiveIndex]);
-            } else {
-                setActiveFile(null);
-            }
-        }
-        
-        editorStorage.removeEditedContent(path);
-        setEditedContent(prev => {
-            const newContent = { ...prev };
-            delete newContent[path];
-            return newContent;
-        });
-    }, [openTabs, activeFile]);
-
-    const handleEditorChange = useCallback((value: string | undefined) => {
-        if (activeFile && value !== undefined) {
-            setEditedContent(prev => ({
-                ...prev,
-                [activeFile]: value,
-            }));
-            editorStorage.saveEditedContent(activeFile, value);
-            onSchemaChange?.(activeFile, value);
-        }
-    }, [activeFile, onSchemaChange]);
-
-    const getCurrentContent = useCallback((): string => {
-        if (!activeFile) return '';
-        
-        if (editedContent[activeFile] !== undefined) {
-            return editedContent[activeFile];
-        }
-        
-        const originalSchema = schemasMap.get(activeFile);
-        if (originalSchema !== undefined) {
-            return typeof originalSchema === 'string' 
-                ? originalSchema 
-                : JSON.stringify(originalSchema, null, 2);
-        }
-        
-        return '';
-    }, [activeFile, editedContent, schemasMap]);
-
-    const isDirty = useCallback((path: string): boolean => {
-        if (editedContent[path] === undefined) return false;
-        
-        const originalSchema = schemasMap.get(path);
-        if (!originalSchema) return false;
-        
-        const originalStr = typeof originalSchema === 'string'
-            ? originalSchema
-            : JSON.stringify(originalSchema, null, 2);
-        
-        return editedContent[path] !== originalStr;
-    }, [editedContent, schemasMap]);
+    }, [onOpenFile, onFileSelectProp, onPropertyClick]);
 
     const handleEditorDidMount: OnMount = useCallback((editor, monaco) => {
         monaco.languages.json.jsonDefaults.setDiagnosticsOptions({
@@ -539,9 +443,7 @@ export const MultiSchemaEditor: React.FC<MultiSchemaEditorProps> = ({
                 }
             });
         }
-    }, [onPropertyClick, schemasMap]);
-
-    const currentContent = useMemo(() => getCurrentContent(), [getCurrentContent]);
+    }, [onPropertyClick]);
 
     return (
         <div ref={containerRef} className={`multi-schema-editor ${isMaximized ? 'maximized' : ''} ${isResizing ? 'resizing' : ''}`}>
@@ -550,7 +452,7 @@ export const MultiSchemaEditor: React.FC<MultiSchemaEditorProps> = ({
                 style={isMaximized ? { width: `${explorerWidth}px` } : { height: `${explorerHeight}px` }}
             >
                 <FileExplorer
-                    schemasMap={schemasMap}
+                    paths={paths}
                     activeFile={activeFile}
                     openTabs={openTabs}
                     onFileSelect={handleFileSelect}
@@ -559,6 +461,7 @@ export const MultiSchemaEditor: React.FC<MultiSchemaEditorProps> = ({
                     onDeleteFile={onDeleteFile}
                     onCopyFile={onCopyFile}
                     onClearAll={onClearAll}
+                    onResetToExamples={onResetToExamples}
                     isMaximized={isMaximized}
                     onToggleMaximize={() => setIsMaximized(!isMaximized)}
                     onDragStateReset={onDragStateReset}
@@ -576,9 +479,9 @@ export const MultiSchemaEditor: React.FC<MultiSchemaEditorProps> = ({
                                 key={path}
                                 path={path}
                                 isActive={path === activeFile}
-                                isDirty={isDirty(path)}
-                                onSelect={() => handleTabSelect(path)}
-                                onClose={(e) => handleTabClose(e, path)}
+                                isInvalid={files.get(path)?.error != null}
+                                onSelect={() => onOpenFile(path)}
+                                onClose={() => onCloseFile(path)}
                             />
                         ))
                     ) : (
@@ -591,8 +494,8 @@ export const MultiSchemaEditor: React.FC<MultiSchemaEditorProps> = ({
                             key={activeFile}
                             height="100%"
                             defaultLanguage="json"
-                            value={currentContent}
-                            onChange={handleEditorChange}
+                            value={files.get(activeFile)?.text ?? ''}
+                            onChange={text => text !== undefined && onSchemaChange(activeFile, text)}
                             theme="vs-dark"
                             options={{
                                 minimap: { enabled: false },

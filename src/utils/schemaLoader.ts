@@ -97,16 +97,3 @@ export const fetchAllSchemas = async (list: SchemaFile[]): Promise<ImportedFile[
     }
     return files;
 };
-export const fetchRawSchema = async (url: string): Promise<any> => {
-    try {
-        const response = await fetch(url);
-        if (!response.ok) {
-            throw new Error(`HTTP ${response.status}: ${response.statusText}`);
-        }
-        const schema = await response.json();
-        return schema;
-    } catch (error: any) {
-        console.error('Error fetching raw schema:', error);
-        throw error;
-    }
-};

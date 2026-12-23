@@ -1,7 +1,7 @@
 import React, { useState, useMemo, useCallback } from 'react';
 import './FileExplorer.css';
 import { readJsonFiles, type ImportedFile } from '../utils/fileImport';
-import { FaCopy, FaFile, FaFileCirclePlus, FaFolder, FaFolderClosed, FaFolderOpen, FaFolderPlus, FaTrash, FaBolt } from 'react-icons/fa6';
+import { FaCopy, FaFile, FaFileCirclePlus, FaFolder, FaFolderClosed, FaFolderOpen, FaFolderPlus, FaTrash, FaBolt, FaArrowRotateLeft } from 'react-icons/fa6';
 import { PiSquareSplitHorizontal, PiSquareSplitVertical } from 'react-icons/pi';
 
 
@@ -13,15 +13,16 @@ interface FileNode {
 }
 
 interface FileExplorerProps {
-  schemasMap: Map<string, any>;
+  paths: readonly string[];
   activeFile: string | null;
-  openTabs: string[];
+  openTabs: readonly string[];
   onFileSelect: (path: string) => void;
   onAddFiles?: (files: ImportedFile[]) => void;
   onMoveFile?: (oldPath: string, newPath: string) => void;
   onDeleteFile?: (path: string) => void;
   onCopyFile?: (path: string) => void;
   onClearAll?: () => void;
+  onResetToExamples?: () => void;
   isMaximized?: boolean;
   onToggleMaximize?: () => void;
   onSwitchToMultiMode?: () => void;
@@ -40,7 +41,7 @@ const FileIcon: React.FC<{ isDirectory: boolean; isExpanded?: boolean }> = ({ is
 const TreeNode: React.FC<{
   node: FileNode;
   activeFile: string | null;
-  openTabs: string[];
+  openTabs: readonly string[];
   onFileSelect: (path: string) => void;
   onDeleteFile?: (path: string) => void;
   onCopyFile?: (path: string) => void;
@@ -151,7 +152,7 @@ const TreeNode: React.FC<{
 };
 
 export const FileExplorer: React.FC<FileExplorerProps> = ({
-  schemasMap,
+  paths,
   activeFile,
   openTabs,
   onFileSelect,
@@ -160,6 +161,7 @@ export const FileExplorer: React.FC<FileExplorerProps> = ({
   onDeleteFile,
   onCopyFile,
   onClearAll,
+  onResetToExamples,
   isMaximized,
   onToggleMaximize,
   onSwitchToMultiMode,
@@ -237,12 +239,12 @@ export const FileExplorer: React.FC<FileExplorerProps> = ({
     setDraggedPath(null);
   }, [draggedPath, onMoveFile, onAddFiles, onDragStateReset]);
 
-  // Get all folder paths from schemasMap
+  // Get all folder paths
   const folderPaths = useMemo(() => {
     const folders = new Set<string>();
     folders.add(''); // Root folder
     
-    Array.from(schemasMap.keys()).forEach(path => {
+    paths.forEach(path => {
       const parts = path.split('/');
       // Build folder paths from file paths
       for (let i = 1; i < parts.length; i++) {
@@ -251,7 +253,7 @@ export const FileExplorer: React.FC<FileExplorerProps> = ({
     });
     
     return Array.from(folders).sort((a, b) => a.localeCompare(b));
-  }, [schemasMap]);
+  }, [paths]);
 
   const fileTree = useMemo(() => {
     const root: FileNode = {
@@ -261,9 +263,9 @@ export const FileExplorer: React.FC<FileExplorerProps> = ({
       children: [],
     };
 
-    const paths = Array.from(schemasMap.keys()).sort((a, b) => a.localeCompare(b));
+    const sortedPaths = [...paths].sort((a, b) => a.localeCompare(b));
 
-    paths.forEach((path) => {
+    sortedPaths.forEach((path) => {
       const parts = path.split('/');
       let current = root;
 
@@ -297,7 +299,7 @@ export const FileExplorer: React.FC<FileExplorerProps> = ({
     });
 
     return root;
-  }, [schemasMap]);
+  }, [paths]);
 
   const handleAddFile = () => {
     if (newFileName.trim() && onAddFiles) {
@@ -326,7 +328,7 @@ export const FileExplorer: React.FC<FileExplorerProps> = ({
         alert(`Folder "${fileName}" will be created when you add a file to it. The path is now set.`);
         return;
       } else {
-        if (schemasMap.has(fullPath)) {
+        if (paths.includes(fullPath)) {
           alert(`"${fullPath}" already exists. Choose another name.`);
           return;
         }
@@ -386,7 +388,20 @@ export const FileExplorer: React.FC<FileExplorerProps> = ({
               </button>
             </>
           )}
-          {onClearAll && schemasMap.size > 0 && (
+          {onResetToExamples && (
+            <button 
+              className="explorer-action-btn" 
+              onClick={() => {
+                if (confirm('Replace all schemas with the examples? This cannot be undone.')) {
+                  onResetToExamples();
+                }
+              }}
+              title="Reset to examples"
+            >
+              <FaArrowRotateLeft />
+            </button>
+          )}
+          {onClearAll && paths.length > 0 && (
             <button 
               className="explorer-action-btn clear-all-btn" 
               onClick={() => {

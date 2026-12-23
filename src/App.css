@@ -44,6 +44,16 @@
   color: #61dafb;
 }
 
+.save-notice {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 20px;
+  background-color: #4a3a1a;
+  border-bottom: 1px solid #c9a55c;
+  font-size: 0.9rem;
+}
+
 .main-content {
   display: flex;
   flex: 1;
