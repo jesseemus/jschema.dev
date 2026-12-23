@@ -15,10 +15,13 @@ interface SchemaGraphOptions {
     // Change this to have the whole graph fitted into view after the next layout
     fitRequest: number;
     onGraph: (nodes: Node[], edges: Edge[]) => void;
-    onFit: () => void;
+    // Returns false if the nodes are not on the screen yet
+    onFit: () => boolean;
 }
 
 const TYPING_DELAY_MS = 500;
+const FIT_DELAY_MS = 100;
+const FIT_ATTEMPTS = 20;
 
 const buildGraph = (source: GraphSource, expandedNodes: Set<string>) => {
     if (source.kind === 'one') return schemaToGraph(source.schema);
@@ -37,6 +40,11 @@ export const useSchemaGraph = ({ source, nodes, expandedNodes, fitRequest, onGra
     });
 
     useEffect(() => {
+        const fit = (attempts: number) => {
+            setTimeout(() => {
+                if (!latest.current.onFit() && attempts > 1) fit(attempts - 1);
+            }, FIT_DELAY_MS);
+        };
         const last = shown.current;
         // Only a text was edited: wait for a pause in typing
         const isTyping = source.kind === 'all' && last?.source.kind === 'all'
@@ -51,7 +59,9 @@ export const useSchemaGraph = ({ source, nodes, expandedNodes, fitRequest, onGra
             if (last?.source.kind === 'all' && source.kind === 'one') {
                 positions.current = new Map(latest.current.nodes.map(node => [node.id, node.position]));
             }
-            let newNodes = layout.nodes;
+            // React Flow measures an element only once, so a node that stays needs the size of its previous version
+            const sizes = new Map(latest.current.nodes.map(({ id, width, height }) => [id, { width, height }]));
+            let newNodes = layout.nodes.map(node => ({ ...node, ...sizes.get(node.id) }));
             const saved = positions.current;
             // Coming back to the same schemas: leave them where they were
             if (last?.source.kind === 'one' && source.kind === 'all'
@@ -61,7 +71,7 @@ export const useSchemaGraph = ({ source, nodes, expandedNodes, fitRequest, onGra
 
             shown.current = { source, fitRequest };
             latest.current.onGraph(newNodes, layout.edges);
-            if (last?.fitRequest !== fitRequest) setTimeout(() => latest.current.onFit(), 100);
+            if (last?.fitRequest !== fitRequest && newNodes.length > 0) fit(FIT_ATTEMPTS);
         }, isTyping ? TYPING_DELAY_MS : 0);
 
         return () => {

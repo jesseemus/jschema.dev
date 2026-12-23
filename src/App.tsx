@@ -116,7 +116,7 @@ function App() {
       setNodes(newNodes);
       setEdges(newEdges);
     },
-    onFit: () => reactFlowInstance.current?.fitView({ padding: 0.2, duration: 300 }),
+    onFit: () => reactFlowInstance.current?.fitView({ padding: 0.2, duration: 300 }) ?? false,
   });
 
   const requestFit = useCallback(() => setFitRequest(count => count + 1), []);
