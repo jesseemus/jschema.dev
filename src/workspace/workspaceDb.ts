@@ -15,21 +15,22 @@ interface FileRecord {
 }
 
 interface WorkspaceRecord {
-    // Incremented by every change of the files, in any browser tab
-    revision: number;
+    // Random, and different after every save. A counter would start again when the site data is cleared.
+    revision: string;
     // null: the unchanged examples, which are not stored
     paths: string[] | null;
 }
 
 export interface SavedWorkspace {
-    revision: number;
+    // null if nothing is saved
+    revision: string | null;
     files: Files | null;
     open: OpenFiles;
 }
 
 export interface FileChanges {
-    // Revision the changes are based on, null to replace whatever is stored
-    baseRevision: number | null;
+    // What the changes are based on, or "any" to replace whatever is stored
+    baseRevision: string | null | 'any';
     // Complete new content, null for the unchanged examples
     files: Files | null;
     // What the database contains at baseRevision
@@ -38,6 +39,9 @@ export interface FileChanges {
 
 // The saved workspace was changed by another browser tab
 export class ConflictError extends Error {}
+
+const createRevision = (): string =>
+    Array.from(crypto.getRandomValues(new Uint32Array(4)), part => part.toString(16)).join('-');
 
 const toRecord = (path: string, file: WorkspaceFile): FileRecord =>
     file.error === null ? { path, text: file.text } : { path, text: file.text, validText: file.validText };
@@ -86,7 +90,7 @@ export class WorkspaceDb {
             meta.get('open').onsuccess = e => { open = (e.target as IDBRequest).result; };
             tx.objectStore(FILES).getAll().onsuccess = e => { records = (e.target as IDBRequest).result; };
         });
-        if (!workspace) return { revision: 0, files: null, open: asOpenFiles(open) };
+        if (!workspace) return { revision: null, files: null, open: asOpenFiles(open) };
 
         const { revision, paths } = workspace;
         // "paths" gives the order, the records themselves come sorted by path
@@ -99,13 +103,14 @@ export class WorkspaceDb {
     }
 
     // Save the files, all of the changes or none, and return the new revision
-    async saveFiles({ baseRevision, files, stored }: FileChanges): Promise<number> {
-        let revision = 0;
+    async saveFiles({ baseRevision, files, stored }: FileChanges): Promise<string> {
+        const isReplacing = baseRevision === 'any';
+        const revision = createRevision();
         let conflict = false;
         const write = (tx: IDBTransaction) => {
             const store = tx.objectStore(FILES);
-            if (baseRevision === null) store.clear();
-            const before: Files = baseRevision === null ? new Map() : stored;
+            if (isReplacing) store.clear();
+            const before: Files = isReplacing ? new Map() : stored;
             const after: Files = files ?? new Map();
             before.forEach((_, path) => {
                 if (!after.has(path)) store.delete(path);
@@ -119,9 +124,8 @@ export class WorkspaceDb {
         try {
             await this.#transaction('readwrite', tx => {
                 tx.objectStore(META).get('workspace').onsuccess = e => {
-                    const current: number = (e.target as IDBRequest<WorkspaceRecord | undefined>).result?.revision ?? 0;
-                    conflict = baseRevision !== null && current !== baseRevision;
-                    revision = current + 1;
+                    const current = (e.target as IDBRequest<WorkspaceRecord | undefined>).result?.revision ?? null;
+                    conflict = !isReplacing && current !== baseRevision;
                     if (conflict) tx.abort();
                     else write(tx);
                 };

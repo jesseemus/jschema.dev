@@ -40,7 +40,7 @@ export class Workspace {
     #problem: SaveProblem | null = null;
     // Files that were loaded and not changed by the user, so nothing is lost with them
     #unchanged: Files = NO_FILES;
-    #revision = 0;
+    #revision: string | null = null;
     // Content of the store at the last save, and the files that are in the database since then
     #saved: { files: Files; open: OpenFiles } = { files: this.store.getState().files, open: NOTHING_OPEN };
     #stored: Files = NO_FILES;
@@ -100,7 +100,7 @@ export class Workspace {
     // After a conflict: drop the changes of the other browser tab
     async overwriteSaved(): Promise<void> {
         await this.#saving;
-        await this.#saveFiles(null);
+        await this.#saveFiles('any');
         this.#setProblem(null);
         await this.flush();
     }
@@ -119,7 +119,7 @@ export class Workspace {
         } catch (e) {
             console.error('Failed to load the saved workspace:', e);
         }
-        await this.#adopt(loaded ?? { revision: 0, files: null, open: NOTHING_OPEN }, legacy);
+        await this.#adopt(loaded ?? { revision: null, files: null, open: NOTHING_OPEN }, legacy);
         if (!loaded) {
             this.#setProblem('unavailable');
             return;
@@ -200,7 +200,7 @@ export class Workspace {
         }
     }
 
-    async #saveFiles(baseRevision: number | null): Promise<void> {
+    async #saveFiles(baseRevision: string | null): Promise<void> {
         const { files } = this.store.getState();
         const content = files === this.#unchanged ? null : files;
         this.#revision = await this.#db.saveFiles({ baseRevision, files: content, stored: this.#stored });
