@@ -57,12 +57,13 @@ export const freePath = (path: string, suffix: string, files: Files): string => 
 export const sameItems = <T>(a: readonly T[], b: readonly T[]): boolean =>
     a.length === b.length && a.every((item, i) => Object.is(item, b[i]));
 
+export const NOTHING_OPEN: OpenFiles = { openTabs: [], activeFile: null };
+
 const EMPTY: WorkspaceState = {
+    ...NOTHING_OPEN,
     files: new Map(),
     paths: [],
     schemas: new Map(),
-    openTabs: [],
-    activeFile: null,
     focusedFile: null,
 };
 
@@ -77,7 +78,7 @@ export class FileStore {
         return () => this.#listeners.delete(listener);
     };
 
-    replaceAll(files: Files, open: OpenFiles = { openTabs: [], activeFile: null }): void {
+    replaceAll(files: Files, open: OpenFiles = NOTHING_OPEN): void {
         this.#update({ files, ...open, focusedFile: null });
     }
 

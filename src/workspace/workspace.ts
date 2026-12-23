@@ -2,7 +2,7 @@
 // write at a time. While a write runs, further changes are collected into the next one.
 import type { ImportedFile } from '../utils/fileImport';
 import { loadExamples, type Examples } from './examples';
-import { createFiles, FileStore, sameItems, type Files, type OpenFiles } from './fileStore';
+import { createFiles, FileStore, NOTHING_OPEN, sameItems, type Files, type OpenFiles } from './fileStore';
 import { applyEdits, readLegacyData, recoverEdits, type LegacyData } from './legacyStorage';
 import { ConflictError, WorkspaceDb, type SavedWorkspace } from './workspaceDb';
 
@@ -21,7 +21,6 @@ export interface WorkspaceOptions {
 }
 
 const NO_FILES: Files = new Map();
-const NOTHING_OPEN: OpenFiles = { openTabs: [], activeFile: null };
 
 const isSameOpen = (a: OpenFiles, b: OpenFiles): boolean =>
     a.activeFile === b.activeFile && sameItems(a.openTabs, b.openTabs);

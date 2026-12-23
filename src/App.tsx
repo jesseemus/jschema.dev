@@ -163,7 +163,7 @@ function App() {
       }
     };
 
-    workspace.start(URL_PARAM ? () => loadFromUrl(URL_PARAM) : undefined).finally(() => {
+    void workspace.start(URL_PARAM ? () => loadFromUrl(URL_PARAM) : undefined).finally(() => {
       setLoading(false);
       requestFit();
     });
@@ -302,7 +302,7 @@ function App() {
         alert('Error: Failed to load all schemas');
         return;
       }
-      if (workspace.hasUserContent() && !confirmReplaceAll(files.size)) return;
+      if (workspace.hasUserContent() && !confirmReplaceAll(store.getState().files.size)) return;
       store.replaceAll(loaded);
       showAllFiles();
     } catch (e: any) {
